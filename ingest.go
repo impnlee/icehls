@@ -214,6 +214,7 @@ func (s *Server) handleSource(conn net.Conn) {
 	}
 
 	codec := ""
+	var probe aacProfileTracker
 	buf := make([]byte, 0, 32*1024)
 	tmp := make([]byte, 16*1024)
 	started := time.Now()
@@ -222,7 +223,7 @@ func (s *Server) handleSource(conn net.Conn) {
 		if n > 0 {
 			buf = append(buf, tmp[:n]...)
 			var ferr error
-			buf, ferr = pumpFrames(m, &codec, buf)
+			buf, ferr = pumpFrames(m, &codec, &probe, buf)
 			if ferr != nil {
 				break
 			}
@@ -261,7 +262,7 @@ func stationFromHeaders(headers map[string]string) StationInfo {
 // pumpFrames consumes complete audio frames from buf and feeds them to the
 // mount. It returns the unconsumed tail. A non-nil error means the source
 // must stop (for example the mount was removed).
-func pumpFrames(m *Mount, codec *string, buf []byte) ([]byte, error) {
+func pumpFrames(m *Mount, codec *string, probe *aacProfileTracker, buf []byte) ([]byte, error) {
 	for len(buf) > 0 {
 		if *codec == "" {
 			// Skip an ID3v2 tag at the start of the stream.
@@ -336,6 +337,17 @@ func pumpFrames(m *Mount, codec *string, buf []byte) ([]byte, error) {
 		if len(buf) < fl {
 			return buf, nil
 		}
+		if *codec == "aac" {
+			hdrLen := 7
+			if buf[1]&0x01 == 0 {
+				hdrLen = 9 // CRC present
+			}
+			var changed bool
+			profile, changed = probe.feed(profile, ch, buf[hdrLen:fl])
+			if changed {
+				m.logCodec(*codec, profile)
+			}
+		}
 		if err := m.Feed(AudioFrame{Data: buf[:fl], Samples: samples, SampleRate: sr, Bitrate: br, Channels: ch, Codec: *codec, Profile: profile}); err != nil {
 			return buf, err
 		}
@@ -350,7 +362,11 @@ func (m *Mount) logCodec(codec, profile string) {
 	m.mu.Unlock()
 	if !removed {
 		label := strings.ToUpper(codec)
-		if profile != "" {
+		switch profile {
+		case "HE-AAC":
+			label = "HE-AAC"
+		case "":
+		default:
 			label += "-" + strings.ToUpper(profile)
 		}
 		getLogger().Printf("source mount=%s detected codec=%s", m.cfg.Path, label)
