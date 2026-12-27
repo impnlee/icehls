@@ -127,6 +127,12 @@ HLS listeners can use any player that supports HLS (Safari, hls.js, VLC, TiviMat
 ...). The server sends `Access-Control-Allow-Origin: *` for HLS and status
 endpoints.
 
+The status page starts with Icecast-style server statistics: server ID and
+name, start time, uptime, host, admin, live/total streams, listeners now,
+listener peak, average bandwidth, data sent to listeners, and HLS request
+counts. Each live mount shows listeners, listener peak, now playing, bitrate,
+format and uptime.
+
 ## Song titles (metadata)
 
 Read the title in any Icecast client:
@@ -138,7 +144,9 @@ curl -s http://SERVER:8080/status-json.xsl
 The format matches Icecast 2: `icestats.source.title` holds the current song
 title. With one live stream, `source` is an object; with two or more, it is an
 array. Add `?mount=/stream` to select one mount. `/status.xsl` shows the same
-data and short code examples.
+data and short code examples. The JSON also has server totals: `listeners`,
+`listener_peak`, `sources`, `streams`, and per-source `listener_peak` and
+`total_bytes_sent`.
 
 Set the title from an encoder or script:
 
