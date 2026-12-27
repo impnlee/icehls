@@ -148,6 +148,110 @@ async function refreshStatus() {
   }
 }
 
+/* ---------- updates ---------- */
+
+let updateInstalling = false;
+
+function renderUpdate(st) {
+  const bar = $('#updateBar');
+  const title = $('#updateTitle');
+  const detail = $('#updateDetail');
+  const install = $('#updateInstall');
+  bar.classList.remove('hidden');
+  install.classList.toggle('hidden', !st.update_available || st.installing);
+  install.disabled = !!st.installing;
+  if (st.installing || updateInstalling) {
+    title.textContent = 'Updating IceHLS…';
+    detail.textContent = 'The server downloads the new version and restarts.';
+    return;
+  }
+  if (st.error) {
+    title.textContent = 'Update check failed';
+    detail.textContent = st.error;
+    return;
+  }
+  if (st.update_available) {
+    title.textContent = 'New version ' + st.latest_version + ' is available';
+    detail.textContent = 'You run ' + st.current_version + '. The server restarts after the update.';
+    return;
+  }
+  if (st.latest_version) {
+    title.textContent = 'IceHLS ' + st.current_version + ' is up to date';
+    detail.textContent = 'Latest release: ' + st.latest_version + '.';
+    return;
+  }
+  title.textContent = 'IceHLS ' + st.current_version;
+  detail.textContent = st.check_enabled
+    ? 'No update check has run yet.'
+    : 'Automatic update check is off.';
+}
+
+async function refreshUpdate(force) {
+  if (updateInstalling) return;
+  try {
+    const st = force
+      ? await api('/api/update', { method: 'POST', body: JSON.stringify({ action: 'check' }) })
+      : await api('/api/update');
+    renderUpdate(st);
+  } catch (err) {
+    renderUpdate({ current_version: '?', error: err.message });
+  }
+}
+
+async function checkUpdates() {
+  const btn = $('#updateCheck');
+  btn.disabled = true;
+  btn.textContent = 'Checking…';
+  try {
+    await refreshUpdate(true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Check for updates';
+  }
+}
+
+async function installUpdate() {
+  const btn = $('#updateInstall');
+  const st = await api('/api/update').catch(() => null);
+  const ver = st && st.latest_version ? ' ' + st.latest_version : '';
+  if (!window.confirm('Install IceHLS' + ver + ' now? The server restarts.')) return;
+  updateInstalling = true;
+  btn.disabled = true;
+  renderUpdate({ current_version: '?', installing: true });
+  try {
+    const res = await api('/api/update', { method: 'POST', body: JSON.stringify({ action: 'install' }) });
+    $('#updateTitle').textContent = res.message || 'Update installed.';
+    $('#updateDetail').textContent = res.restarting
+      ? 'The page reloads when the server is back.'
+      : 'Restart the service to use the new version.';
+    if (res.restarting) waitForRestart();
+  } catch (err) {
+    updateInstalling = false;
+    $('#updateTitle').textContent = 'Update failed';
+    $('#updateDetail').textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function waitForRestart() {
+  let tries = 0;
+  const timer = setInterval(async () => {
+    tries++;
+    try {
+      const res = await fetch('/healthz', { cache: 'no-store' });
+      if (res.ok) {
+        clearInterval(timer);
+        location.reload();
+      }
+    } catch (_) { /* server is down while it restarts */ }
+    if (tries > 60) clearInterval(timer);
+  }, 1500);
+}
+
+$('#updateCheck').addEventListener('click', checkUpdates);
+$('#updateInstall').addEventListener('click', installUpdate);
+
 /* ---------- audio preview player ---------- */
 
 const audioEl = $('#player');
@@ -277,6 +381,8 @@ function fillForm(cfg) {
   form.admin_password.value = cfg.admin_password || '';
   form.segment_duration.value = cfg.hls ? cfg.hls.segment_duration : 4;
   form.playlist_size.value = cfg.hls ? cfg.hls.playlist_size : 6;
+  form.update_check.checked = cfg.update_check !== false;
+  form.auto_update.checked = !!cfg.auto_update;
   $('#mountRows').replaceChildren();
   for (const m of cfg.mounts || []) addMountRow(m);
 }
@@ -319,6 +425,8 @@ async function saveConfig(ev) {
       playlist_size: parseInt(form.playlist_size.value, 10),
     },
     mounts: mounts,
+    update_check: form.update_check.checked,
+    auto_update: form.auto_update.checked,
   };
   const btn = form.querySelector('button[type="submit"]');
   btn.disabled = true;
@@ -342,5 +450,7 @@ $('#refresh').addEventListener('click', refreshStatus);
 (async function init() {
   await loadConfig();
   await refreshStatus();
+  refreshUpdate(false);
   setInterval(refreshStatus, 3000);
+  setInterval(() => refreshUpdate(false), 60000);
 })();

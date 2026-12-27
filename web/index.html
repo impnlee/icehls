@@ -25,6 +25,17 @@
 <main>
   <div id="banner" class="banner hidden"></div>
 
+  <section id="updateBar" class="update hidden">
+    <div class="update-text">
+      <b id="updateTitle">Updates</b>
+      <span id="updateDetail" class="hint"></span>
+    </div>
+    <div class="update-actions">
+      <button id="updateCheck" class="ghost" type="button">Check for updates</button>
+      <button id="updateInstall" class="primary small hidden" type="button">Update now</button>
+    </div>
+  </section>
+
   <section id="playerBar" class="player hidden">
     <div class="player-info">
       <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -88,6 +99,15 @@
         <legend>Mount points</legend>
         <div id="mountRows"></div>
         <button type="button" id="addMount" class="ghost">+ Add mount point</button>
+      </fieldset>
+
+      <fieldset>
+        <legend>Updates</legend>
+        <div class="checks">
+          <label class="check"><input type="checkbox" name="update_check"> Check GitHub for new versions</label>
+          <label class="check"><input type="checkbox" name="auto_update"> Install new versions automatically</label>
+        </div>
+        <span class="hint">An update replaces the IceHLS program file and restarts the server. The config file is kept. If you use Docker, update the image instead and turn these options off.</span>
       </fieldset>
 
       <div class="actions">
