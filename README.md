@@ -13,7 +13,10 @@ It does not transcode, so the CPU load stays low even with many listeners.
   in memory, so each listener costs almost no CPU.
 - Icecast-style raw audio relay at `/stream`: the original MP3 or ADTS AAC
   frames, for old players and `<audio>` tags. ICY metadata (`Icy-MetaData: 1`)
-  carries the song title.
+  carries the song title. Each new listener gets a start burst of up to 4 s
+  (max 64 KB) of recent audio, like Icecast burst-on-connect, so mobile
+  players start with a buffer. The bitrate is averaged over 3 s, so VBR
+  encoders do not make status and headers jump.
 - No transcoding and no ffmpeg. MP3 and ADTS AAC frames are passed through.
 - AAC profile detection: Main, LC, SSR and LTP from the ADTS header, and
   HE-AAC (SBR) from the audio frames.
@@ -123,6 +126,11 @@ Station name and description come from the source headers `icy-name`,
   ADTS AAC frames directly, like Icecast. Use it in `<audio>` tags and old
   Icecast players. Send `Icy-MetaData: 1` to get ICY metadata blocks with
   `StreamTitle` every 16000 audio bytes (`icy-metaint: 16000`).
+- A new raw listener first gets up to 4 s (max 64 KB) of recent audio in one
+  burst, then live audio. This adds start delay to the raw stream, but gives
+  mobile devices a buffer against network jitter. A slow raw listener can
+  queue up to 192 frames (about 4 to 9 s); if it falls further behind, it is
+  dropped so it never blocks the source or other listeners.
 - The source port (`source_listen`, `8000` by default) also serves the public
   status, API, HLS and raw stream paths, like an Icecast server. Encoders can
   send metadata updates there.
@@ -152,6 +160,16 @@ name, start time, uptime, host, admin, live/total streams, listeners now,
 listener peak, average bandwidth, data sent to listeners, and HLS request
 counts. Each live mount shows listeners, listener peak, now playing, bitrate,
 format and uptime.
+
+Bitrate: status JSON, the raw stream `icy-br` and `ice-audio-info` headers,
+the status page and the admin page show a 3-second average. Encoder VBR
+frames often change size from frame to frame; the audio frames are still
+passed through unchanged, with no transcoding or pitch change.
+
+HLS buffering: the playlist window is `hls.playlist_size` ×
+`hls.segment_duration`. With the default 6 × 2 s, players can buffer up to
+about 12 s. Raise `playlist_size` (for example to 8 or 10) if HLS mobile
+players need more history or a larger buffer.
 
 ## Song titles (metadata)
 
@@ -190,6 +208,9 @@ a new source connects, unless the source sends an `icy-title` or `ice-title`
 header. The new title is also sent as ICY `StreamTitle` on the raw audio stream
 at the next metadata block, and it shows in `/status-json.xsl` and
 `/api/streams`.
+
+A source that stops sending audio for 30 s is disconnected, so a dead encoder
+is dropped and does not keep listeners waiting.
 
 ## Configuration
 
@@ -237,8 +258,8 @@ The GitHub Actions workflow in `.github/workflows/release.yml` runs when you
 push a version tag:
 
 ```sh
-git tag v1.5.0
-git push origin v1.5.0
+git tag v1.6.0
+git push origin v1.6.0
 ```
 
 It builds and attaches one zip per target plus `checksums.txt`:
@@ -292,7 +313,9 @@ a clear error and nothing is changed.
   are refused.
 - CPU and memory: frames are parsed and muxed once per source, not per
   listener. The muxer reuses its buffers, so steady-state muxing allocates no
-  memory per packet. Segment data is shared between listeners.
+  memory per packet. Segment data is shared between listeners. The raw start
+  burst keeps at most 64 KB of recent audio per live mount; each raw listener
+  has a small frame queue (about 6 KB at most).
 - The admin preview player uses [hls.js](https://github.com/video-dev/hls.js)
   1.5.20 (Apache-2.0). If `web/hls.min.js` is not present at build time, the
   page loads it from jsDelivr.
