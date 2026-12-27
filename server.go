@@ -350,17 +350,18 @@ func (s *Server) routes(mux *http.ServeMux) {
 func (s *Server) handleMountAlias(w http.ResponseWriter, r *http.Request) bool {
 	rest := strings.TrimPrefix(r.URL.Path, "/")
 	name, file, _ := strings.Cut(rest, "/")
-	m := s.mountByPath("/" + name)
-	if name == "" || m == nil {
+	if name == "" {
 		return false
 	}
 	if file == "" {
+		m := s.mountByPath("/" + name)
+		if m == nil {
+			return false
+		}
 		s.handleRawStream(w, r, m)
 		return true
 	}
-	nr := r.Clone(r.Context())
-	nr.URL.Path = "/hls/" + rest
-	s.handleHLS(w, nr)
+	s.serveHLS(w, r, name, file, true)
 	return true
 }
 
@@ -409,6 +410,15 @@ func clientIP(r *http.Request) string {
 }
 
 func (s *Server) handleHLS(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/hls/")
+	mountName, file, ok := strings.Cut(rest, "/")
+	s.serveHLS(w, r, mountName, file, ok)
+}
+
+// serveHLS serves the playlist or a segment for one mount. The short mount
+// alias and the /hls/ path both use it, so the alias does not clone the
+// request on every listener poll.
+func (s *Server) serveHLS(w http.ResponseWriter, r *http.Request, mountName, file string, hasFile bool) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	if r.Method == http.MethodOptions {
 		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
@@ -419,9 +429,7 @@ func (s *Server) handleHLS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	rest := strings.TrimPrefix(r.URL.Path, "/hls/")
-	mountName, file, ok := strings.Cut(rest, "/")
-	if !ok || mountName == "" || file == "" || strings.Contains(file, "/") {
+	if !hasFile || mountName == "" || file == "" || strings.Contains(file, "/") {
 		http.NotFound(w, r)
 		return
 	}
