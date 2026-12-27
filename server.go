@@ -48,6 +48,12 @@ type Server struct {
 	underService bool
 	restarting   atomic.Bool
 
+	// Server statistics since start.
+	bytesSent        atomic.Int64
+	segRequests      atomic.Int64
+	playlistRequests atomic.Int64
+	peakListeners    atomic.Int64
+
 	stopOnce sync.Once
 	stopCh   chan struct{}
 	wg       sync.WaitGroup
@@ -294,6 +300,8 @@ func (s *Server) maintenance() {
 				m.cleanupListeners(now)
 			}
 			s.cfgMu.RUnlock()
+			total, _, _ := s.countListeners(now)
+			s.noteListenerPeak(total)
 		}
 	}
 }
@@ -322,6 +330,36 @@ func (s *Server) routes(mux *http.ServeMux) {
 		}
 		http.NotFound(w, r)
 	})
+}
+
+// countListeners returns the current total of listeners, the number of live
+// mounts and the number of configured mounts.
+func (s *Server) countListeners(now time.Time) (listeners, live, total int) {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	for _, mc := range s.cfg.Mounts {
+		total++
+		if m := s.mounts[mc.Path]; m != nil {
+			snap := m.snapshot(now)
+			if snap.Active {
+				live++
+			}
+			listeners += snap.Listeners
+		}
+	}
+	return listeners, live, total
+}
+
+func (s *Server) noteListenerPeak(n int) {
+	for {
+		peak := s.peakListeners.Load()
+		if int64(n) <= peak {
+			return
+		}
+		if s.peakListeners.CompareAndSwap(peak, int64(n)) {
+			return
+		}
+	}
 }
 
 func (s *Server) mountByPath(path string) *Mount {
@@ -377,6 +415,8 @@ func (s *Server) handleHLS(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		if r.Method != http.MethodHead {
 			w.Write(pl)
+			s.playlistRequests.Add(1)
+			s.bytesSent.Add(int64(len(pl)))
 		}
 	case strings.HasSuffix(file, ".ts"):
 		seg, ok := m.segment(file)
@@ -390,6 +430,9 @@ func (s *Server) handleHLS(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		if r.Method != http.MethodHead {
 			w.Write(seg.Data)
+			s.segRequests.Add(1)
+			s.bytesSent.Add(int64(len(seg.Data)))
+			m.noteSent(int64(len(seg.Data)))
 		}
 	default:
 		http.NotFound(w, r)

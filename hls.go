@@ -79,6 +79,8 @@ type Mount struct {
 	mux     *TSMuxer
 
 	listeners map[string]time.Time
+	peak      int
+	bytesSent int64
 	notify    chan struct{}
 }
 
@@ -155,6 +157,8 @@ func (m *Mount) StartSource(codec, remote string, station StationInfo) error {
 	m.stationGenre = truncateText(station.Genre, 200)
 	m.stationURL = truncateText(station.URL, 500)
 	m.title = ""
+	m.peak = 0
+	m.bytesSent = 0
 	m.cur = nil
 	m.curDur = 0
 	m.curPTS = ptsBase
@@ -355,8 +359,27 @@ func (m *Mount) segment(name string) (*Segment, bool) {
 }
 
 func (m *Mount) touch(ip string) {
+	now := time.Now()
 	m.mu.Lock()
-	m.listeners[ip] = time.Now()
+	for k, t := range m.listeners {
+		if now.Sub(t) > listenerTTL {
+			delete(m.listeners, k)
+		}
+	}
+	m.listeners[ip] = now
+	if len(m.listeners) > m.peak {
+		m.peak = len(m.listeners)
+	}
+	m.mu.Unlock()
+}
+
+// noteSent adds delivered HLS bytes to the mount counter.
+func (m *Mount) noteSent(n int64) {
+	if n <= 0 {
+		return
+	}
+	m.mu.Lock()
+	m.bytesSent += n
 	m.mu.Unlock()
 }
 
@@ -389,6 +412,8 @@ type MountSnapshot struct {
 	StationURL   string
 	Title        string
 	Listeners    int
+	ListenerPeak int
+	BytesSent    int64
 	Segments     int
 	SegDuration  float64
 	PlaylistSize int
@@ -420,6 +445,8 @@ func (m *Mount) snapshot(now time.Time) MountSnapshot {
 		StationURL:   m.stationURL,
 		Title:        m.title,
 		Listeners:    len(m.listeners),
+		ListenerPeak: m.peak,
+		BytesSent:    m.bytesSent,
 		Segments:     len(m.segments),
 		SegDuration:  m.segDuration,
 		PlaylistSize: m.playlistSize,
