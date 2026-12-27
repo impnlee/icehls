@@ -16,7 +16,8 @@ import (
 	"github.com/kardianos/service"
 )
 
-const appVersion = "1.0.0"
+// appVersion can be set at build time with -ldflags "-X main.appVersion=x.y.z".
+var appVersion = "1.0.0"
 
 var logger = log.New(os.Stdout, "", log.LstdFlags)
 
@@ -65,11 +66,11 @@ func (p *program) Stop(s service.Service) error {
 func main() {
 	args := os.Args[1:]
 
-	// Optional subcommand: run, install, uninstall, start, stop, restart, status, healthcheck.
+	// Optional subcommand: run, install, uninstall, start, stop, restart, status, healthcheck, update.
 	sub := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		switch args[0] {
-		case "run", "install", "uninstall", "start", "stop", "restart", "status", "healthcheck":
+		case "run", "install", "uninstall", "start", "stop", "restart", "status", "healthcheck", "update":
 			sub = args[0]
 			args = args[1:]
 		}
@@ -80,6 +81,10 @@ func main() {
 		fmt.Println("icehls", appVersion)
 		return
 	}
+	if sub == "update" {
+		os.Exit(runCLIUpdate())
+	}
+	cleanupOldExecutable()
 	configPath := opts.configPath
 	if configPath == "" {
 		exe, err := os.Executable()
@@ -147,6 +152,7 @@ func main() {
 		os.Exit(1)
 	}
 	srv := NewServer(cfg, configPath, logger)
+	srv.underService = !service.Interactive()
 	prg.srv = srv
 
 	if service.Interactive() {
@@ -163,6 +169,11 @@ func main() {
 		if err := srv.Serve(); err != nil {
 			logger.Printf("fatal: %v", err)
 			os.Exit(1)
+		}
+		if srv.restarting.Load() {
+			// The update goroutine is replacing this process. Keep it alive
+			// until exec or restartProcess ends it.
+			select {}
 		}
 		return
 	}
