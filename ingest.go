@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/http/httputil"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -45,7 +47,7 @@ func (s *Server) acceptSources(ln net.Listener) {
 			defer s.wg.Done()
 			defer s.trackConn(conn, false)
 			defer conn.Close()
-			s.handleSource(conn)
+			s.handleSourceConn(conn)
 		}()
 	}
 }
@@ -126,11 +128,78 @@ func (s *Server) mountAuth(path string) (*Mount, string) {
 	return m, pw
 }
 
-func (s *Server) handleSource(conn net.Conn) {
-	remote := conn.RemoteAddr().String()
-	conn.SetReadDeadline(time.Now().Add(15 * time.Second))
-	br := bufio.NewReaderSize(conn, 64*1024)
+// bufferedConn gives net/http the reader that already holds the request bytes.
+type bufferedConn struct {
+	net.Conn
+	r *bufio.Reader
+}
 
+func (c *bufferedConn) Read(p []byte) (int, error) {
+	return c.r.Read(p)
+}
+
+// closeNotifyConn closes done when net/http closes the connection. This lets
+// the one-connection listener wait until the request has fully finished.
+type closeNotifyConn struct {
+	net.Conn
+	done chan struct{}
+	once sync.Once
+}
+
+func (c *closeNotifyConn) Close() error {
+	c.once.Do(func() { close(c.done) })
+	return c.Conn.Close()
+}
+
+// oneConnListener hands one connection to an http.Server, then waits for it to
+// close before stopping the server.
+type oneConnListener struct {
+	conn     net.Conn
+	accepted bool
+	done     <-chan struct{}
+}
+
+func (l *oneConnListener) Accept() (net.Conn, error) {
+	if !l.accepted {
+		l.accepted = true
+		return l.conn, nil
+	}
+	<-l.done
+	return nil, net.ErrClosed
+}
+
+func (l *oneConnListener) Close() error   { return nil }
+func (l *oneConnListener) Addr() net.Addr { return l.conn.LocalAddr() }
+
+// handleSourceConn serves Icecast source pushes (SOURCE or PUT) on the source
+// port. Like Icecast, it also serves normal HTTP requests on that port, so an
+// encoder can send /admin/metadata title updates to the same host and port
+// that it pushes audio to.
+func (s *Server) handleSourceConn(conn net.Conn) {
+	br := bufio.NewReaderSize(conn, 64*1024)
+	conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+	head, _ := br.Peek(8)
+	if bytes.HasPrefix(head, []byte("SOURCE ")) || bytes.HasPrefix(head, []byte("PUT ")) {
+		s.handleSource(conn, br)
+		return
+	}
+
+	conn.SetReadDeadline(time.Time{})
+	done := make(chan struct{})
+	cn := &closeNotifyConn{Conn: conn, done: done}
+	srv := &http.Server{
+		Handler:           s.mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       5 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+	srv.SetKeepAlivesEnabled(false)
+	_ = srv.Serve(&oneConnListener{conn: &bufferedConn{Conn: cn, r: br}, done: done})
+}
+
+func (s *Server) handleSource(conn net.Conn, br *bufio.Reader) {
+	remote := conn.RemoteAddr().String()
 	reqLine, err := readLine(br, 4096)
 	if err != nil {
 		return
@@ -188,7 +257,9 @@ func (s *Server) handleSource(conn net.Conn) {
 		return
 	}
 
-	if err := m.StartSource("", remote, stationFromHeaders(headers)); err != nil {
+	station := stationFromHeaders(headers)
+	station.Title = headerFirst(headers, "icy-title", "ice-title")
+	if err := m.StartSource("", remote, station); err != nil {
 		sourceResponse(conn, proto, 409, "Conflict", err.Error()+"\n")
 		return
 	}
