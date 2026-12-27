@@ -222,8 +222,8 @@ func (s *Server) handleRawStream(w http.ResponseWriter, r *http.Request, m *Moun
 	defer m.unsubscribeRaw(sub)
 
 	setRawHeaders(w, info, wantMeta)
-	// Raw streams are long lived, so clear the server write timeout. Each
-	// frame write below gets its own short deadline instead.
+	// Raw streams are long lived, so clear the server write timeout. The
+	// write helper below sets its own short deadline when it needs one.
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Time{})
 	w.WriteHeader(http.StatusOK)
@@ -241,8 +241,14 @@ func (s *Server) handleRawStream(w http.ResponseWriter, r *http.Request, m *Moun
 		metaInt = icyMetaInt
 	}
 	since := 0
+	var writeDeadline time.Time
 	write := func(p []byte) error {
-		_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
+		// Refresh the 15 s write deadline only when it is near, not on every
+		// frame. A blocked slow listener still fails within about 15 s.
+		if now := time.Now(); now.Add(10 * time.Second).After(writeDeadline) {
+			writeDeadline = now.Add(15 * time.Second)
+			_ = rc.SetWriteDeadline(writeDeadline)
+		}
 		n, err := w.Write(p)
 		if n > 0 {
 			m.noteSent(int64(n))
@@ -257,9 +263,6 @@ func (s *Server) handleRawStream(w http.ResponseWriter, r *http.Request, m *Moun
 		case frame, ok := <-sub.ch:
 			if !ok {
 				return
-			}
-			if len(frame) == 0 {
-				continue
 			}
 			if metaInt == 0 {
 				if err := write(frame); err != nil {
