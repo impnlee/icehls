@@ -12,14 +12,80 @@ import (
 // raw Icecast-style relay. 16000 bytes is about one second at 128 kbps.
 const icyMetaInt = 16000
 
-// rawSubBuffer holds queued audio frames for one raw listener. A listener
-// that falls this far behind is dropped, so a slow client never blocks the
-// source or the other listeners.
-const rawSubBuffer = 64
+const (
+	// rawSubBuffer holds queued audio frames for one raw listener. A listener
+	// that falls this far behind is dropped, so a slow client never blocks the
+	// source or the other listeners. 192 frames is about 4 to 9 seconds.
+	rawSubBuffer = 192
+
+	// A new raw listener first gets up to this much recent audio at once,
+	// like Icecast burst-on-connect. This gives mobile players a start buffer
+	// to absorb network jitter and encoder bitrate changes.
+	rawBurstMaxBytes = 64 * 1024
+	rawBurstMaxDur   = 4 * time.Second
+	rawRingCap       = 512
+)
+
+// rawFrame is one encoded audio frame and its playback duration.
+type rawFrame struct {
+	data []byte
+	dur  time.Duration
+}
+
+// rawRing keeps the newest raw audio frames for burst-on-connect.
+// It is guarded by Mount.mu.
+type rawRing struct {
+	frames       [rawRingCap]rawFrame
+	start, count int
+	bytes        int
+	dur          time.Duration
+}
+
+func (r *rawRing) add(f rawFrame) {
+	if f.dur <= 0 {
+		f.dur = time.Millisecond
+	}
+	if r.count == len(r.frames) {
+		r.dropOldest()
+	}
+	r.frames[(r.start+r.count)%len(r.frames)] = f
+	r.count++
+	r.bytes += len(f.data)
+	r.dur += f.dur
+	for r.count > 1 && (r.bytes > rawBurstMaxBytes || r.dur > rawBurstMaxDur) {
+		r.dropOldest()
+	}
+}
+
+func (r *rawRing) dropOldest() {
+	old := r.frames[r.start]
+	r.frames[r.start] = rawFrame{}
+	r.start = (r.start + 1) % len(r.frames)
+	r.count--
+	r.bytes -= len(old.data)
+	r.dur -= old.dur
+}
+
+func (r *rawRing) snapshot() []rawFrame {
+	if r.count == 0 {
+		return nil
+	}
+	out := make([]rawFrame, r.count)
+	for i := range out {
+		out[i] = r.frames[(r.start+i)%len(r.frames)]
+	}
+	return out
+}
+
+func (r *rawRing) reset() {
+	clear(r.frames[:])
+	r.start, r.count = 0, 0
+	r.bytes, r.dur = 0, 0
+}
 
 // rawSub is one listener on the raw Icecast-style relay of a mount.
 type rawSub struct {
-	ch chan []byte
+	ch chan rawFrame
 }
 
 // rawInfo is the state needed to start a raw listener.
@@ -88,34 +154,36 @@ func (m *Mount) rawSnapshot() (rawInfo, bool) {
 }
 
 // subscribeRaw waits up to wait for a live source with a known codec, then
-// adds a raw listener and returns the station info.
-func (m *Mount) subscribeRaw(ctx context.Context, wait time.Duration) (rawInfo, *rawSub, bool) {
+// adds a raw listener and returns the station info and the current start
+// burst of recent frames.
+func (m *Mount) subscribeRaw(ctx context.Context, wait time.Duration) (rawInfo, *rawSub, []rawFrame, bool) {
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	for {
 		m.mu.Lock()
 		if m.removed || !m.active {
 			m.mu.Unlock()
-			return rawInfo{}, nil, false
+			return rawInfo{}, nil, nil, false
 		}
 		if m.codec != "" {
 			if m.rawSubs == nil {
 				m.rawSubs = map[*rawSub]struct{}{}
 			}
-			sub := &rawSub{ch: make(chan []byte, rawSubBuffer)}
+			sub := &rawSub{ch: make(chan rawFrame, rawSubBuffer)}
 			m.rawSubs[sub] = struct{}{}
 			info := m.rawInfoLocked()
+			burst := m.rawRing.snapshot()
 			m.mu.Unlock()
-			return info, sub, true
+			return info, sub, burst, true
 		}
 		ch := m.notify
 		m.mu.Unlock()
 		select {
 		case <-ch:
 		case <-timer.C:
-			return rawInfo{}, nil, false
+			return rawInfo{}, nil, nil, false
 		case <-ctx.Done():
-			return rawInfo{}, nil, false
+			return rawInfo{}, nil, nil, false
 		}
 	}
 }
@@ -179,7 +247,8 @@ func icyMetaBlock(title string) []byte {
 }
 
 // handleRawStream serves the Icecast-style raw audio relay for a mount. The
-// audio frames are passed through unchanged. If the client sends
+// audio frames are passed through unchanged. A new listener gets a burst of
+// recent audio for its start buffer, then live frames. If the client sends
 // Icy-MetaData: 1, ICY metadata blocks with the current StreamTitle are mixed
 // in every icyMetaInt bytes.
 func (s *Server) handleRawStream(w http.ResponseWriter, r *http.Request, m *Mount) {
@@ -206,7 +275,7 @@ func (s *Server) handleRawStream(w http.ResponseWriter, r *http.Request, m *Moun
 		return
 	}
 
-	info, sub, ok := m.subscribeRaw(r.Context(), 3*time.Second)
+	info, sub, burst, ok := m.subscribeRaw(r.Context(), 3*time.Second)
 	if !ok {
 		w.Header().Set("Retry-After", "2")
 		http.Error(w, "stream is not live", http.StatusServiceUnavailable)
@@ -234,6 +303,7 @@ func (s *Server) handleRawStream(w http.ResponseWriter, r *http.Request, m *Moun
 		metaInt = icyMetaInt
 	}
 	since := 0
+	needFlush := false
 	var writeDeadline time.Time
 	ensureDeadline := func(now time.Time) {
 		// Refresh the 15 s write deadline only when it is near, not on every
@@ -262,8 +332,52 @@ func (s *Server) handleRawStream(w http.ResponseWriter, r *http.Request, m *Moun
 		flusher.Flush()
 		return nil
 	}
+	writeFrameData := func(data []byte) error {
+		if metaInt == 0 {
+			if err := write(data); err != nil {
+				return err
+			}
+		} else {
+			for len(data) > 0 {
+				room := metaInt - since
+				chunk := data
+				if len(chunk) > room {
+					chunk = chunk[:room]
+				}
+				if err := write(chunk); err != nil {
+					return err
+				}
+				since += len(chunk)
+				data = data[len(chunk):]
+				if since == metaInt {
+					if err := write(m.currentMetaBlock()); err != nil {
+						return err
+					}
+					since = 0
+					needFlush = true
+				}
+			}
+		}
+		needFlush = true
+		return nil
+	}
 	lastFlush := time.Now()
-	needFlush := false
+
+	// Burst-on-connect: send the recent audio now, so the player has a buffer
+	// before the live frames start.
+	if len(burst) > 0 {
+		for _, f := range burst {
+			if err := writeFrameData(f.data); err != nil {
+				return
+			}
+		}
+		if err := flush(); err != nil {
+			return
+		}
+		lastFlush = time.Now()
+		needFlush = false
+	}
+
 	for {
 		select {
 		case <-r.Context().Done():
@@ -273,33 +387,8 @@ func (s *Server) handleRawStream(w http.ResponseWriter, r *http.Request, m *Moun
 				_ = flush()
 				return
 			}
-			if metaInt == 0 {
-				if err := write(frame); err != nil {
-					return
-				}
-				needFlush = true
-			} else {
-				data := frame
-				for len(data) > 0 {
-					room := metaInt - since
-					chunk := data
-					if len(chunk) > room {
-						chunk = chunk[:room]
-					}
-					if err := write(chunk); err != nil {
-						return
-					}
-					since += len(chunk)
-					data = data[len(chunk):]
-					if since == metaInt {
-						if err := write(icyMetaBlock(m.currentTitle())); err != nil {
-							return
-						}
-						since = 0
-						needFlush = true
-					}
-				}
-				needFlush = true
+			if err := writeFrameData(frame.data); err != nil {
+				return
 			}
 			now := time.Now()
 			if needFlush && now.Sub(lastFlush) >= 100*time.Millisecond {
