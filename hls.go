@@ -339,7 +339,7 @@ func (m *Mount) playlistLocked() []byte {
 		if s.Discontinuity && i > 0 {
 			b.WriteString("#EXT-X-DISCONTINUITY\n")
 		}
-		fmt.Fprintf(&b, "#EXTINF:%.3f,\n%s\n", s.Duration, s.Name)
+		fmt.Fprintf(&b, "#EXTINF:%.3f,\n%s/%s\n", s.Duration, m.cfg.Path, s.Name)
 	}
 	m.plCache = []byte(b.String())
 	return m.plCache

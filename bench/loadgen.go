@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-var segRe = regexp.MustCompile(`^seg_(\d+)\.ts$`)
+var segRe = regexp.MustCompile(`(?:^|/)seg_(\d+)\.ts$`)
 
 type listenerResult struct {
 	PlaylistBytes int64
