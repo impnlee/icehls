@@ -87,6 +87,10 @@ type Mount struct {
 	// window changes, and is never modified after it is built.
 	plCache []byte
 
+	// rawSubs holds active listeners on the raw Icecast-style relay.
+	// Guarded by mu.
+	rawSubs map[*rawSub]struct{}
+
 	// Listener state has its own lock so that frequent HLS requests do not
 	// wait for segment muxing (and the other way around).
 	lm        sync.Mutex
@@ -139,6 +143,7 @@ func (m *Mount) retire() {
 	m.mu.Lock()
 	m.removed = true
 	m.active = false
+	m.closeRawSubsLocked()
 	m.broadcastLocked()
 	m.mu.Unlock()
 }
@@ -222,6 +227,7 @@ func (m *Mount) StopSource() {
 	m.active = false
 	m.cur = nil
 	m.curDur = 0
+	m.closeRawSubsLocked()
 	m.broadcastLocked()
 }
 
@@ -245,6 +251,7 @@ func (m *Mount) Feed(f AudioFrame) error {
 		}
 		m.mux = NewTSMuxer(st)
 		m.codec = f.Codec
+		m.broadcastLocked()
 	}
 	m.sampleRate = f.SampleRate
 	m.channels = f.Channels
@@ -266,6 +273,18 @@ func (m *Mount) Feed(f AudioFrame) error {
 	m.cur = m.mux.Frame(m.cur, m.curPTS, f.Data)
 	m.curPTS += durTicks
 	m.curDur += float64(f.Samples) / float64(f.SampleRate)
+
+	if len(m.rawSubs) > 0 {
+		frame := append([]byte(nil), f.Data...)
+		for sub := range m.rawSubs {
+			select {
+			case sub.ch <- frame:
+			default:
+				delete(m.rawSubs, sub)
+				close(sub.ch)
+			}
+		}
+	}
 
 	if m.curDur >= m.segDuration {
 		m.flushLocked()
@@ -425,7 +444,7 @@ func (m *Mount) touch(ip string) {
 	m.lm.Unlock()
 }
 
-// noteSent adds delivered HLS bytes to the mount counter.
+// noteSent adds delivered listener bytes (HLS or raw) to the mount counter.
 func (m *Mount) noteSent(n int64) {
 	if n > 0 {
 		m.bytesSent.Add(n)
