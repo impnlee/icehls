@@ -58,13 +58,6 @@ func (m *Mount) unsubscribeRaw(sub *rawSub) {
 	m.mu.Unlock()
 }
 
-func (m *Mount) currentTitle() string {
-	m.mu.Lock()
-	title := m.title
-	m.mu.Unlock()
-	return title
-}
-
 // rawInfoLocked builds the raw listener headers. The caller holds m.mu.
 func (m *Mount) rawInfoLocked() rawInfo {
 	name := m.stationName
@@ -242,32 +235,49 @@ func (s *Server) handleRawStream(w http.ResponseWriter, r *http.Request, m *Moun
 	}
 	since := 0
 	var writeDeadline time.Time
-	write := func(p []byte) error {
+	ensureDeadline := func(now time.Time) {
 		// Refresh the 15 s write deadline only when it is near, not on every
 		// frame. A blocked slow listener still fails within about 15 s.
-		if now := time.Now(); now.Add(10 * time.Second).After(writeDeadline) {
+		if now.Add(10 * time.Second).After(writeDeadline) {
 			writeDeadline = now.Add(15 * time.Second)
 			_ = rc.SetWriteDeadline(writeDeadline)
 		}
+	}
+	// Let net/http buffer small writes, and flush at least every 100 ms and at
+	// each ICY metadata block. Latency stays low, but a raw listener no longer
+	// wakes the network on every audio frame.
+	write := func(p []byte) error {
+		ensureDeadline(time.Now())
 		n, err := w.Write(p)
 		if n > 0 {
 			m.noteSent(int64(n))
 		}
 		return err
 	}
-
+	flush := func() error {
+		if flusher == nil {
+			return nil
+		}
+		ensureDeadline(time.Now())
+		flusher.Flush()
+		return nil
+	}
+	lastFlush := time.Now()
+	needFlush := false
 	for {
 		select {
 		case <-r.Context().Done():
 			return
 		case frame, ok := <-sub.ch:
 			if !ok {
+				_ = flush()
 				return
 			}
 			if metaInt == 0 {
 				if err := write(frame); err != nil {
 					return
 				}
+				needFlush = true
 			} else {
 				data := frame
 				for len(data) > 0 {
@@ -286,15 +296,22 @@ func (s *Server) handleRawStream(w http.ResponseWriter, r *http.Request, m *Moun
 							return
 						}
 						since = 0
+						needFlush = true
 					}
 				}
+				needFlush = true
 			}
-			if flusher != nil {
-				flusher.Flush()
+			now := time.Now()
+			if needFlush && now.Sub(lastFlush) >= 100*time.Millisecond {
+				if err := flush(); err != nil {
+					return
+				}
+				lastFlush = now
+				needFlush = false
 			}
-			if time.Since(lastTouch) >= time.Second {
+			if now.Sub(lastTouch) >= time.Second {
 				m.touch(ip)
-				lastTouch = time.Now()
+				lastTouch = now
 			}
 		}
 	}
