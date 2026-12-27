@@ -339,19 +339,19 @@ func (s *Server) routes(mux *http.ServeMux) {
 
 // handleMountAlias serves HLS on the short mount path, so a listener can use
 // /stream, /stream/index.m3u8 and /stream/seg_N.ts in place of /hls/stream/...
+// The bare mount path returns the playlist directly, with no redirect.
 func (s *Server) handleMountAlias(w http.ResponseWriter, r *http.Request) bool {
 	rest := strings.TrimPrefix(r.URL.Path, "/")
 	name, file, _ := strings.Cut(rest, "/")
 	if name == "" || s.mountByPath("/"+name) == nil {
 		return false
 	}
-	if file == "" {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		http.Redirect(w, r, "/"+name+"/index.m3u8", http.StatusFound)
-		return true
-	}
 	nr := r.Clone(r.Context())
-	nr.URL.Path = "/hls/" + rest
+	if file == "" {
+		nr.URL.Path = "/hls/" + name + "/index.m3u8"
+	} else {
+		nr.URL.Path = "/hls/" + rest
+	}
 	s.handleHLS(w, nr)
 	return true
 }
