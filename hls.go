@@ -1,0 +1,427 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"sync"
+	"time"
+)
+
+// AudioFrame is one encoded audio frame from an Icecast source.
+type AudioFrame struct {
+	Data       []byte
+	Samples    int
+	SampleRate int
+	Bitrate    int
+	Channels   int
+	Codec      string // "mp3" or "aac"
+	Profile    string // AAC profile: "Main", "LC", "SSR" or "LTP"
+}
+
+// Segment is one finished HLS media segment (MPEG-TS).
+type Segment struct {
+	Seq           uint64
+	Name          string
+	Duration      float64
+	Discontinuity bool
+	Data          []byte
+}
+
+// StationInfo is source metadata sent as ICY / Ice headers at connect.
+type StationInfo struct {
+	Name        string
+	Description string
+	Genre       string
+	URL         string
+}
+
+const listenerTTL = 15 * time.Second
+
+// PTS of the first frame after a source connects (10 seconds).
+const ptsBase = 10 * 90000
+
+// Mount holds the live state of one Icecast mount point: the active source,
+// the sliding window of segments and the listener counter.
+type Mount struct {
+	mu           sync.Mutex
+	cfg          MountConfig
+	segDuration  float64
+	playlistSize int
+	removed      bool
+
+	active     bool
+	codec      string
+	profile    string
+	bitrate    int
+	sampleRate int
+	channels   int
+	source     string
+	startedAt  time.Time
+
+	stationName  string
+	stationDesc  string
+	stationGenre string
+	stationURL   string
+	title        string
+
+	segments    []Segment
+	nextSeq     uint64
+	discSeq     uint64
+	pendingDisc bool
+
+	cur     []byte
+	curDur  float64
+	curPTS  int64
+	curDisc bool
+	mux     *TSMuxer
+
+	listeners map[string]time.Time
+	notify    chan struct{}
+}
+
+func clampHLS(h HLSConfig) (float64, int) {
+	d := h.SegmentDuration
+	if d < 2 {
+		d = 2
+	}
+	if d > 15 {
+		d = 15
+	}
+	n := h.PlaylistSize
+	if n < 3 {
+		n = 3
+	}
+	if n > 30 {
+		n = 30
+	}
+	return d, n
+}
+
+func newMount(cfg MountConfig, h HLSConfig) *Mount {
+	d, n := clampHLS(h)
+	return &Mount{
+		cfg:          cfg,
+		segDuration:  d,
+		playlistSize: n,
+		listeners:    map[string]time.Time{},
+		notify:       make(chan struct{}),
+	}
+}
+
+func (m *Mount) update(cfg MountConfig, h HLSConfig) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cfg = cfg
+	m.segDuration, m.playlistSize = clampHLS(h)
+	m.trimLocked()
+}
+
+func (m *Mount) retire() {
+	m.mu.Lock()
+	m.removed = true
+	m.active = false
+	m.broadcastLocked()
+	m.mu.Unlock()
+}
+
+func (m *Mount) broadcastLocked() {
+	close(m.notify)
+	m.notify = make(chan struct{})
+}
+
+// StartSource marks the mount live. Only one source can push at a time.
+func (m *Mount) StartSource(codec, remote string, station StationInfo) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.removed {
+		return errors.New("mount point was removed")
+	}
+	if m.active {
+		return errors.New("mount point is already in use")
+	}
+	m.active = true
+	m.codec = codec
+	m.profile = ""
+	m.bitrate = 0
+	m.sampleRate = 0
+	m.channels = 0
+	m.source = remote
+	m.startedAt = time.Now()
+	m.stationName = truncateText(station.Name, 200)
+	m.stationDesc = truncateText(station.Description, 500)
+	m.stationGenre = truncateText(station.Genre, 200)
+	m.stationURL = truncateText(station.URL, 500)
+	m.title = ""
+	m.cur = nil
+	m.curDur = 0
+	m.curPTS = ptsBase
+	m.pendingDisc = m.nextSeq > 0
+	m.mux = nil
+	m.broadcastLocked()
+	return nil
+}
+
+// SetTitle sets the current song title (icy-title). An empty title clears it.
+func (m *Mount) SetTitle(title string) {
+	m.mu.Lock()
+	m.title = truncateText(title, 500)
+	m.mu.Unlock()
+}
+
+// truncateText removes control characters, collapses spaces and limits length.
+func truncateText(s string, max int) string {
+	s = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == '\t' {
+			return ' '
+		}
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.Join(strings.Fields(s), " ")
+	r := []rune(s)
+	if len(r) > max {
+		s = string(r[:max])
+	}
+	return s
+}
+
+// StopSource marks the mount offline and flushes the partial segment.
+func (m *Mount) StopSource() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.active {
+		return
+	}
+	m.flushLocked()
+	m.active = false
+	m.cur = nil
+	m.curDur = 0
+	m.broadcastLocked()
+}
+
+// Feed adds one audio frame to the current segment.
+func (m *Mount) Feed(f AudioFrame) error {
+	if f.Samples <= 0 || f.SampleRate <= 0 || len(f.Data) == 0 {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.removed {
+		return errors.New("mount point was removed")
+	}
+	if !m.active {
+		return errors.New("source is not active")
+	}
+	if m.mux == nil {
+		st := byte(streamTypeMP3)
+		if f.Codec == "aac" {
+			st = streamTypeAAC
+		}
+		m.mux = NewTSMuxer(st)
+		m.codec = f.Codec
+	}
+	m.sampleRate = f.SampleRate
+	m.channels = f.Channels
+	m.bitrate = f.Bitrate
+	m.profile = ""
+	if f.Codec == "aac" {
+		m.profile = f.Profile
+	}
+
+	if len(m.cur) == 0 {
+		m.curDisc = m.pendingDisc
+		m.pendingDisc = false
+		m.cur = append(m.cur[:0], m.mux.Tables()...)
+	}
+	durTicks := int64(f.Samples) * 90000 / int64(f.SampleRate)
+	if durTicks <= 0 {
+		durTicks = 1
+	}
+	m.cur = m.mux.Frame(m.cur, m.curPTS, f.Data)
+	m.curPTS += durTicks
+	m.curDur += float64(f.Samples) / float64(f.SampleRate)
+
+	if m.curDur >= m.segDuration {
+		m.flushLocked()
+	}
+	return nil
+}
+
+func (m *Mount) flushLocked() {
+	if len(m.cur) == 0 || m.curDur <= 0 {
+		return
+	}
+	seg := Segment{
+		Seq:           m.nextSeq,
+		Name:          fmt.Sprintf("seg_%d.ts", m.nextSeq),
+		Duration:      m.curDur,
+		Discontinuity: m.curDisc,
+		Data:          m.cur,
+	}
+	m.nextSeq++
+	m.cur = nil
+	m.curDur = 0
+	m.curDisc = false
+	m.segments = append(m.segments, seg)
+	m.trimLocked()
+	m.broadcastLocked()
+}
+
+func (m *Mount) trimLocked() {
+	for len(m.segments) > m.playlistSize {
+		if m.segments[0].Discontinuity {
+			m.discSeq++
+		}
+		copy(m.segments, m.segments[1:])
+		m.segments = m.segments[:len(m.segments)-1]
+	}
+}
+
+// playlistLocked renders the HLS media playlist from the segment window.
+func (m *Mount) playlistLocked() []byte {
+	if len(m.segments) == 0 {
+		return nil
+	}
+	maxDur := 0.0
+	for _, s := range m.segments {
+		if s.Duration > maxDur {
+			maxDur = s.Duration
+		}
+	}
+	target := int(math.Ceil(maxDur - 1e-9))
+	if target < 1 {
+		target = 1
+	}
+	var b strings.Builder
+	b.WriteString("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-INDEPENDENT-SEGMENTS\n")
+	fmt.Fprintf(&b, "#EXT-X-TARGETDURATION:%d\n", target)
+	fmt.Fprintf(&b, "#EXT-X-MEDIA-SEQUENCE:%d\n", m.segments[0].Seq)
+	if m.discSeq > 0 {
+		fmt.Fprintf(&b, "#EXT-X-DISCONTINUITY-SEQUENCE:%d\n", m.discSeq)
+	}
+	for i, s := range m.segments {
+		if s.Discontinuity && i > 0 {
+			b.WriteString("#EXT-X-DISCONTINUITY\n")
+		}
+		fmt.Fprintf(&b, "#EXTINF:%.3f,\n%s\n", s.Duration, s.Name)
+	}
+	return []byte(b.String())
+}
+
+// playlist returns the current playlist. When the source is live but no
+// segment is ready yet, it waits up to wait for the first segment.
+func (m *Mount) playlist(ctx context.Context, wait time.Duration) ([]byte, bool) {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	for {
+		m.mu.Lock()
+		pl := m.playlistLocked()
+		active := m.active
+		removed := m.removed
+		ch := m.notify
+		m.mu.Unlock()
+
+		if len(pl) > 0 {
+			return pl, true
+		}
+		if !active || removed {
+			return nil, false
+		}
+		select {
+		case <-ch:
+		case <-timer.C:
+			return nil, false
+		case <-ctx.Done():
+			return nil, false
+		}
+	}
+}
+
+func (m *Mount) segment(name string) (*Segment, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.segments {
+		if m.segments[i].Name == name {
+			s := m.segments[i]
+			return &s, true
+		}
+	}
+	return nil, false
+}
+
+func (m *Mount) touch(ip string) {
+	m.mu.Lock()
+	m.listeners[ip] = time.Now()
+	m.mu.Unlock()
+}
+
+func (m *Mount) cleanupListeners(now time.Time) {
+	m.mu.Lock()
+	for ip, t := range m.listeners {
+		if now.Sub(t) > listenerTTL {
+			delete(m.listeners, ip)
+		}
+	}
+	m.mu.Unlock()
+}
+
+// MountSnapshot is a copy of the mount state for the admin API.
+type MountSnapshot struct {
+	Path         string
+	Name         string
+	Description  string
+	Active       bool
+	Codec        string
+	Profile      string
+	Bitrate      int
+	SampleRate   int
+	Channels     int
+	Source       string
+	StartedAt    time.Time
+	StationName  string
+	StationDesc  string
+	StationGenre string
+	StationURL   string
+	Title        string
+	Listeners    int
+	Segments     int
+	SegDuration  float64
+	PlaylistSize int
+}
+
+func (m *Mount) snapshot(now time.Time) MountSnapshot {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for ip, t := range m.listeners {
+		if now.Sub(t) > listenerTTL {
+			delete(m.listeners, ip)
+		}
+	}
+	return MountSnapshot{
+		Path:         m.cfg.Path,
+		Name:         m.cfg.Name,
+		Description:  m.cfg.Description,
+		Active:       m.active,
+		Codec:        strings.ToUpper(m.codec),
+		Profile:      m.profile,
+		Bitrate:      m.bitrate,
+		SampleRate:   m.sampleRate,
+		Channels:     m.channels,
+		Source:       m.source,
+		StartedAt:    m.startedAt,
+		StationName:  m.stationName,
+		StationDesc:  m.stationDesc,
+		StationGenre: m.stationGenre,
+		StationURL:   m.stationURL,
+		Title:        m.title,
+		Listeners:    len(m.listeners),
+		Segments:     len(m.segments),
+		SegDuration:  m.segDuration,
+		PlaylistSize: m.playlistSize,
+	}
+}
