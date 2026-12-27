@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IceHLS Admin</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="dot" id="liveDot"></span> IceHLS <small id="version"></small></div>
+  <div class="sub">Icecast source push &rarr; HLS</div>
+</header>
+<main>
+  <div id="banner" class="banner hidden"></div>
+
+  <section id="playerBar" class="player hidden">
+    <div class="player-info">
+      <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
+      <div class="player-text">
+        <b id="playerTitle">Preview</b>
+        <span id="playerMount" class="hint"></span>
+      </div>
+    </div>
+    <audio id="player" controls preload="none"></audio>
+    <button id="playerClose" class="ghost" type="button">Close</button>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <h2>Streams</h2>
+      <button id="refresh" class="ghost" type="button">Refresh now</button>
+    </div>
+    <div id="mounts" class="grid"></div>
+  </section>
+
+  <section>
+    <h2>Configuration</h2>
+    <form id="cfg" autocomplete="off">
+      <fieldset>
+        <legend>Server</legend>
+        <div class="form-grid">
+          <label>Web + HLS address
+            <input name="listen" placeholder=":8080" required>
+            <span class="hint">Host:port for the admin page and HLS files. Applies at once when you save.</span>
+          </label>
+          <label>Source address
+            <input name="source_listen" placeholder=":8000" required>
+            <span class="hint">Host:port where encoders push the Icecast stream. Applies at once when you save.</span>
+          </label>
+          <label>Source password
+            <input name="source_password" type="text" required>
+            <span class="hint">Password for encoders (user name: <code>source</code>).</span>
+          </label>
+          <label>Admin password
+            <input name="admin_password" type="text" required>
+            <span class="hint">Login for this page (user name: <code>admin</code>).</span>
+          </label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>HLS</legend>
+        <div class="form-grid">
+          <label>Segment duration (seconds)
+            <input name="segment_duration" type="number" min="2" max="15" step="0.5" required>
+            <span class="hint">2 to 15. Shorter means lower delay, more requests.</span>
+          </label>
+          <label>Playlist size (segments)
+            <input name="playlist_size" type="number" min="3" max="30" step="1" required>
+            <span class="hint">3 to 30. How many segments the playlist keeps.</span>
+          </label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Mount points</legend>
+        <div id="mountRows"></div>
+        <button type="button" id="addMount" class="ghost">+ Add mount point</button>
+      </fieldset>
+
+      <div class="actions">
+        <button type="submit" class="primary">Save configuration</button>
+        <span id="saveMsg" class="save-msg"></span>
+      </div>
+    </form>
+  </section>
+</main>
+<script src="hls.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
