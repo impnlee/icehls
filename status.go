@@ -16,6 +16,8 @@ type iceSource struct {
 	Genre             string `json:"genre,omitempty"`
 	IceBitrate        int    `json:"ice-bitrate"`
 	Listeners         int    `json:"listeners"`
+	ListenerPeak      int    `json:"listener_peak"`
+	TotalBytesSent    int64  `json:"total_bytes_sent"`
 	ListenURL         string `json:"listenurl"`
 	SampleRate        int    `json:"samplerate"`
 	ServerDescription string `json:"server_description,omitempty"`
@@ -61,6 +63,8 @@ func makeIceSource(r *http.Request, snap MountSnapshot) iceSource {
 		Genre:             snap.StationGenre,
 		IceBitrate:        kbps,
 		Listeners:         snap.Listeners,
+		ListenerPeak:      snap.ListenerPeak,
+		TotalBytesSent:    snap.BytesSent,
 		ListenURL:         hlsURLFor(r, snap.Path),
 		SampleRate:        snap.SampleRate,
 		ServerDescription: desc,
@@ -101,15 +105,22 @@ func (s *Server) handleStatusJSON(w http.ResponseWriter, r *http.Request) {
 		sources = append(sources, makeIceSource(r, snap))
 	}
 
+	totalListeners, liveMounts, totalMounts := s.countListeners(now)
+	s.noteListenerPeak(totalListeners)
 	host := requestHostName(r)
 	icestats := map[string]any{
 		"admin":                "admin@" + host,
+		"clients":              totalListeners,
 		"host":                 host,
+		"listener_peak":        int(s.peakListeners.Load()),
+		"listeners":            totalListeners,
 		"location":             "",
 		"server_id":            "IceHLS/" + appVersion,
 		"server_name":          "IceHLS Streaming Server",
 		"server_start":         s.startedAt.Format(time.RFC1123Z),
 		"server_start_iso8601": s.startedAt.Format(time.RFC3339),
+		"sources":              liveMounts,
+		"streams":              totalMounts,
 	}
 	if len(sources) == 1 {
 		icestats["source"] = sources[0]
@@ -127,14 +138,30 @@ type statusRow struct {
 	Genre       string
 	URL         string
 	Listeners   int
+	Peak        int
 	Title       string
 	Bitrate     int
+	Codec       string
+	Uptime      string
 }
 
 type statusPageData struct {
-	ServerStart string
-	Rows        []statusRow
-	HasRows     bool
+	ServerStart    string
+	ServerID       string
+	ServerName     string
+	Host           string
+	Admin          string
+	ServerUptime   string
+	LiveMounts     int
+	TotalMounts    int
+	TotalListeners int
+	ListenerPeak   int
+	BytesSent      string
+	Bandwidth      int
+	PlaylistReqs   int64
+	SegmentReqs    int64
+	Rows           []statusRow
+	HasRows        bool
 
 	PublicBase   string
 	AdminURL     string
@@ -187,6 +214,14 @@ var statusPageTmpl = template.Must(template.New("status").Parse(`<!doctype html>
   .hint { color: var(--muted); font-size: 13px; }
   .cols td { background: var(--panel); }
   .docs th:first-child { width: 42%; }
+  .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 720px) { .stat-grid { grid-template-columns: 1fr; } }
+  table.kv td:first-child { color: var(--muted); width: 48%; }
+  table.kv td:last-child { font-weight: 600; overflow-wrap: anywhere; }
+  .table-scroll { overflow-x: auto; border-radius: 8px; }
+  .table-scroll table { min-width: 1020px; }
+  .table-scroll th, .table-scroll td { white-space: nowrap; }
+  .table-scroll td.title, .table-scroll td.desc { white-space: normal; min-width: 150px; }
 </style>
 </head>
 <body>
@@ -200,27 +235,54 @@ var statusPageTmpl = template.Must(template.New("status").Parse(`<!doctype html>
   </h1>
   <p class="sub">Server started {{.ServerStart}} &middot; <a href="{{.AdminURL}}">Admin page</a> &middot; This page refreshes every 15 seconds.</p>
 
+  <h2>Server statistics</h2>
+  <div class="stat-grid">
+    <table class="kv">
+      <tr><th colspan="2">Server information</th></tr>
+      <tr><td>Server ID</td><td>{{.ServerID}}</td></tr>
+      <tr><td>Server name</td><td>{{.ServerName}}</td></tr>
+      <tr><td>Server start</td><td>{{.ServerStart}}</td></tr>
+      <tr><td>Uptime</td><td>{{.ServerUptime}}</td></tr>
+      <tr><td>Host</td><td>{{.Host}}</td></tr>
+      <tr><td>Admin</td><td>{{.Admin}}</td></tr>
+    </table>
+    <table class="kv">
+      <tr><th colspan="2">Listener and stream statistics</th></tr>
+      <tr><td>Streams live / total</td><td>{{.LiveMounts}} / {{.TotalMounts}}</td></tr>
+      <tr><td>Listeners now</td><td>{{.TotalListeners}}</td></tr>
+      <tr><td>Listener peak</td><td>{{.ListenerPeak}}</td></tr>
+      <tr><td>Bandwidth (average)</td><td>{{.Bandwidth}} kbps</td></tr>
+      <tr><td>Data sent to listeners</td><td>{{.BytesSent}}</td></tr>
+      <tr><td>HLS requests</td><td>{{.PlaylistReqs}} playlists, {{.SegmentReqs}} segments</td></tr>
+    </table>
+  </div>
+
   <h2>Mount points</h2>
   {{if .HasRows}}
+  <div class="table-scroll">
   <table>
     <tr>
       <th>Mount</th><th>Listen</th><th>Server Name</th><th>Description</th><th>Genre</th>
-      <th>URL</th><th>Listeners</th><th>Now Playing</th><th>Bitrate</th>
+      <th>URL</th><th>Listeners</th><th>Peak</th><th>Now Playing</th><th>Bitrate</th><th>Format</th><th>Uptime</th>
     </tr>
     {{range .Rows}}
     <tr>
       <td><span class="badge">&#9679;</span> <code>{{.Mount}}</code></td>
       <td><a href="{{.ListenURL}}">HLS playlist</a></td>
       <td>{{.ServerName}}</td>
-      <td>{{.Description}}</td>
+      <td class="desc">{{.Description}}</td>
       <td>{{.Genre}}</td>
       <td>{{if .URL}}<a href="{{.URL}}" rel="nofollow">{{.URL}}</a>{{end}}</td>
       <td>{{.Listeners}}</td>
+      <td>{{.Peak}}</td>
       <td class="title">{{if .Title}}{{.Title}}{{else}}&mdash;{{end}}</td>
       <td>{{.Bitrate}} kbps</td>
+      <td>{{.Codec}}</td>
+      <td>{{.Uptime}}</td>
     </tr>
     {{end}}
   </table>
+  </div>
   {{else}}
   <p>No streams are currently connected.</p>
   {{end}}
@@ -264,14 +326,39 @@ func (s *Server) handleStatusPage(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now()
 	base := requestScheme(r) + "://" + r.Host
+	host := requestHostName(r)
+	totalListeners, liveMounts, totalMounts := s.countListeners(now)
+	s.noteListenerPeak(totalListeners)
+	uptimeSec := int64(now.Sub(s.startedAt).Seconds())
+	if uptimeSec < 0 {
+		uptimeSec = 0
+	}
+	bytesSent := s.bytesSent.Load()
+	bandwidth := 0
+	if uptimeSec > 0 {
+		bandwidth = int(bytesSent * 8 / 1000 / uptimeSec)
+	}
 	data := statusPageData{
-		ServerStart: s.startedAt.Format(time.RFC1123Z),
-		PublicBase:  base,
-		AdminURL:    base + "/admin/",
-		StatusURL:   base + "/status.xsl",
-		JSONURL:     base + "/status-json.xsl",
-		StreamsURL:  base + "/api/streams",
-		MetadataURL: base + "/admin/metadata",
+		ServerStart:    s.startedAt.Format(time.RFC1123Z),
+		ServerID:       "IceHLS/" + appVersion,
+		ServerName:     "impnlee IceHLS Streaming Server",
+		Host:           host,
+		Admin:          "admin@" + host,
+		ServerUptime:   formatDuration(uptimeSec),
+		LiveMounts:     liveMounts,
+		TotalMounts:    totalMounts,
+		TotalListeners: totalListeners,
+		ListenerPeak:   int(s.peakListeners.Load()),
+		BytesSent:      formatBytes(bytesSent),
+		Bandwidth:      bandwidth,
+		PlaylistReqs:   s.playlistRequests.Load(),
+		SegmentReqs:    s.segRequests.Load(),
+		PublicBase:     base,
+		AdminURL:       base + "/admin/",
+		StatusURL:      base + "/status.xsl",
+		JSONURL:        base + "/status-json.xsl",
+		StreamsURL:     base + "/api/streams",
+		MetadataURL:    base + "/admin/metadata",
 	}
 	for _, snap := range s.mountSnapshots(now) {
 		if !snap.Active {
@@ -285,8 +372,11 @@ func (s *Server) handleStatusPage(w http.ResponseWriter, r *http.Request) {
 			Genre:       snap.StationGenre,
 			URL:         snap.StationURL,
 			Listeners:   snap.Listeners,
+			Peak:        snap.ListenerPeak,
 			Title:       snap.Title,
 			Bitrate:     (snap.Bitrate + 500) / 1000,
+			Codec:       statusFormat(snap),
+			Uptime:      formatDuration(int64(now.Sub(snap.StartedAt).Seconds())),
 		}
 		if snap.StationName != "" {
 			row.ServerName = snap.StationName
@@ -358,4 +448,56 @@ setInterval(updateNowPlaying, 10000);`, data.JSONURL)
 		return
 	}
 	w.Write([]byte(buf.String()))
+}
+
+func statusFormat(snap MountSnapshot) string {
+	if snap.Codec == "" {
+		return "—"
+	}
+	if strings.HasPrefix(snap.Profile, "HE") {
+		return snap.Profile
+	}
+	if snap.Profile != "" {
+		return snap.Codec + " " + snap.Profile
+	}
+	return snap.Codec
+}
+
+// formatDuration renders seconds as a short uptime like "2d 3h 4m".
+func formatDuration(sec int64) string {
+	if sec < 0 {
+		sec = 0
+	}
+	d := sec / 86400
+	h := (sec % 86400) / 3600
+	m := (sec % 3600) / 60
+	s := sec % 60
+	var parts []string
+	if d > 0 {
+		parts = append(parts, fmt.Sprintf("%dd", d))
+	}
+	if h > 0 {
+		parts = append(parts, fmt.Sprintf("%dh", h))
+	}
+	if m > 0 {
+		parts = append(parts, fmt.Sprintf("%dm", m))
+	}
+	if s > 0 || len(parts) == 0 {
+		parts = append(parts, fmt.Sprintf("%ds", s))
+	}
+	return strings.Join(parts, " ")
+}
+
+// formatBytes renders a byte count like "12.3 MB".
+func formatBytes(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for v := n / unit; v >= unit && exp < 4; v /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGTP"[exp])
 }
