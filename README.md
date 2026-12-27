@@ -18,7 +18,8 @@ It does not transcode, so the CPU load stays low even with many listeners.
 - AAC profile detection: Main, LC, SSR and LTP from the ADTS header, and
   HE-AAC (SBR) from the audio frames.
 - Icecast-compatible metadata: `icy-name` and other station headers from the
-  source, song titles via `/admin/metadata`.
+  source, song titles via `/admin/metadata` or `/admin/cgi`, on the web port or
+  the source port.
 - Icecast-compatible status endpoints: `/status-json.xsl`, `/status.xsl` and
   `/status`, with CORS headers for cross-domain pages.
 - Simple JSON API: `/api/streams` (public) and `/api/status`.
@@ -122,9 +123,12 @@ Station name and description come from the source headers `icy-name`,
   ADTS AAC frames directly, like Icecast. Use it in `<audio>` tags and old
   Icecast players. Send `Icy-MetaData: 1` to get ICY metadata blocks with
   `StreamTitle` every 16000 audio bytes (`icy-metaint: 16000`).
+- The source port (`source_listen`, `8000` by default) also serves the public
+  status, API, HLS and raw stream paths, like an Icecast server. Encoders can
+  send metadata updates there.
 - HLS playlist: `http://SERVER:8080/stream/index.m3u8` and
-  `http://SERVER:8080/hls/stream/index.m3u8`. Use the web port
-  (`listen`), not the source port.
+  `http://SERVER:8080/hls/stream/index.m3u8`. Use the web port (`listen`)
+  for listeners; the source port serves the same paths too.
 - Public stream API: `http://SERVER:8080/api/streams`
 - Icecast status JSON: `http://SERVER:8080/status-json.xsl`
 - Icecast-style status page: `http://SERVER:8080/status.xsl`
@@ -172,11 +176,20 @@ curl -u source:PASSWORD \
   "http://SERVER:8080/admin/metadata?mount=/stream&mode=updinfo&song=Artist+-+Title"
 ```
 
+Icecast encoders normally send this request to the same port that they push
+audio to (`source_listen`, `8000` by default). IceHLS accepts it there too, as
+well as on the web port. `/admin/metadata`, `/admin/metadata.xsl`,
+`/admin/metadata.json` and the Shoutcast-style `/admin.cgi` path all work.
+
 `admin` and the mount's source password are both accepted. `artist` and
 `title` can be sent as separate fields, or `icy-title` instead of `song`. An
-empty `song=` clears the title. The title resets when a new source connects.
-The new title is also sent as ICY `StreamTitle` on the raw audio stream at the
-next metadata block, and it shows in `/status-json.xsl` and `/api/streams`.
+empty `song=` clears the title. `pass=` or `password=` in the URL or form body
+is also accepted for Shoutcast-style clients. On `/admin.cgi`, a missing mount
+uses the only live mount (or the only configured mount). The title resets when
+a new source connects, unless the source sends an `icy-title` or `ice-title`
+header. The new title is also sent as ICY `StreamTitle` on the raw audio stream
+at the next metadata block, and it shows in `/status-json.xsl` and
+`/api/streams`.
 
 ## Configuration
 
@@ -224,8 +237,8 @@ The GitHub Actions workflow in `.github/workflows/release.yml` runs when you
 push a version tag:
 
 ```sh
-git tag v1.4.0
-git push origin v1.4.0
+git tag v1.5.0
+git push origin v1.5.0
 ```
 
 It builds and attaches one zip per target plus `checksums.txt`:
