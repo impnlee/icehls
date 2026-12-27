@@ -132,7 +132,6 @@ type statusRow struct {
 }
 
 type statusPageData struct {
-	ServerID    string
 	ServerStart string
 	Rows        []statusRow
 	HasRows     bool
@@ -156,13 +155,20 @@ var statusPageTmpl = template.Must(template.New("status").Parse(`<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="15">
-<title>{{.ServerID}} Status</title>
+<title>impnlee IceHLS Streaming Server — Status</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@700&display=swap" rel="stylesheet">
 <style>
   :root { --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --text:#e7e9ee; --muted:#8b93a3; --accent:#ffb454; --live:#46d18a; }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--text); font:15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
   .wrap { max-width: 980px; margin: 0 auto; padding: 26px 20px 70px; }
-  h1 { font-size: 24px; margin: 0 0 4px; }
+  h1 { font-size: 24px; margin: 0 0 4px; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+  .brand-lockup { display: inline-flex; align-items: center; gap: .5rem; text-decoration: none; color: inherit; }
+  .brand-mark { width: clamp(36px, 4.5vw, 44px); height: auto; filter: drop-shadow(0 4px 14px rgba(61,107,245,.55)); }
+  .brand-word { font-family: "Space Grotesk", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-weight: 700; font-size: 26px; line-height: 1; letter-spacing: -.04em; background: linear-gradient(100deg, #9fe9ff 0%, #b9b6ff 55%, #d3b0ff 100%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; color: transparent; }
+  .brand-title { font-weight: 650; }
   h2 { font-size: 15px; text-transform: uppercase; letter-spacing: .7px; color: var(--muted); margin: 34px 0 10px; }
   h3 { font-size: 15px; margin: 22px 0 8px; }
   p { margin: 8px 0; }
@@ -184,7 +190,13 @@ var statusPageTmpl = template.Must(template.New("status").Parse(`<!doctype html>
 </head>
 <body>
 <div class="wrap">
-  <h1>{{.ServerID}} Status</h1>
+  <h1>
+    <a class="brand-lockup" href="https://impnlee.com" target="_blank" rel="noopener" title="impnlee">
+      <img class="brand-mark" src="https://impnlee.com/assets/mark.webp" alt="" width="720" height="519" onerror="this.style.display='none'">
+      <span class="brand-word">impnlee</span>
+    </a>
+    <span class="brand-title">IceHLS Streaming Server</span>
+  </h1>
   <p class="sub">Server started {{.ServerStart}} &middot; <a href="{{.AdminURL}}">Admin page</a> &middot; This page refreshes every 15 seconds.</p>
 
   <h2>Mount points</h2>
@@ -252,7 +264,6 @@ func (s *Server) handleStatusPage(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	base := requestScheme(r) + "://" + r.Host
 	data := statusPageData{
-		ServerID:    "IceHLS " + appVersion,
 		ServerStart: s.startedAt.Format(time.RFC1123Z),
 		PublicBase:  base,
 		AdminURL:    base + "/admin/",
