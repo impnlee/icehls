@@ -265,11 +265,32 @@ func (s *Server) handleStreams(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (s *Server) checkMetadataAuth(r *http.Request, mountPath string) bool {
-	_, pass, ok := r.BasicAuth()
-	if !ok {
-		return false
+// onlyMountPath returns the only live mount path. If no source is live, it
+// returns the only configured mount path. It returns "" when the choice is
+// ambiguous.
+func (s *Server) onlyMountPath() string {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	live := ""
+	liveCount := 0
+	for _, mc := range s.cfg.Mounts {
+		m := s.mounts[mc.Path]
+		if m == nil || !m.isActive() {
+			continue
+		}
+		live = mc.Path
+		liveCount++
 	}
+	if liveCount == 1 {
+		return live
+	}
+	if liveCount == 0 && len(s.cfg.Mounts) == 1 {
+		return s.cfg.Mounts[0].Path
+	}
+	return ""
+}
+
+func (s *Server) checkMetadataAuth(r *http.Request, mountPath string) bool {
 	s.cfgMu.RLock()
 	adminPW := s.cfg.AdminPassword
 	sourcePW := s.cfg.SourcePassword
@@ -282,11 +303,24 @@ func (s *Server) checkMetadataAuth(r *http.Request, mountPath string) bool {
 		}
 	}
 	s.cfgMu.RUnlock()
-	if adminPW != "" && subtle.ConstantTimeCompare([]byte(pass), []byte(adminPW)) == 1 {
+	match := func(pass string) bool {
+		if pass == "" {
+			return false
+		}
+		if adminPW != "" && subtle.ConstantTimeCompare([]byte(pass), []byte(adminPW)) == 1 {
+			return true
+		}
+		return mountPath != "" && sourcePW != "" && subtle.ConstantTimeCompare([]byte(pass), []byte(sourcePW)) == 1
+	}
+	if _, pass, ok := r.BasicAuth(); ok && match(pass) {
 		return true
 	}
-	if mountPath != "" && sourcePW != "" && subtle.ConstantTimeCompare([]byte(pass), []byte(sourcePW)) == 1 {
-		return true
+	// Shoutcast-style encoders send the password as a form or query value.
+	// Icecast accepts this style on /admin.cgi; also accept it on /admin/metadata.
+	for _, key := range []string{"pass", "password"} {
+		if match(r.FormValue(key)) {
+			return true
+		}
 	}
 	return false
 }
@@ -303,17 +337,21 @@ func formHas(r *http.Request, key string) bool {
 	return ok
 }
 
-// handleMetadata implements the Icecast admin metadata endpoint:
+// handleMetadata implements the Icecast admin metadata endpoints:
 //
 //	/admin/metadata?mount=/stream&mode=updinfo&song=Artist - Title
+//	/admin.cgi?pass=PASSWORD&mode=updinfo&song=Artist - Title
 //
-// It accepts the admin password or the source password of the mount.
-// The song can also be given as separate artist and title parameters, or
-// as icy-title.
+// It accepts the admin password or the source password of the mount. The song
+// can also be given as separate artist and title parameters, or as icy-title.
+// Like Icecast, the endpoint works on both the web port and the source port.
 func (s *Server) handleMetadata(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		metadataError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
+	}
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	}
 	if err := r.ParseForm(); err != nil {
 		metadataError(w, http.StatusBadRequest, "invalid parameters")
@@ -322,6 +360,11 @@ func (s *Server) handleMetadata(w http.ResponseWriter, r *http.Request) {
 	mountPath := strings.TrimSpace(r.FormValue("mount"))
 	if mountPath == "" {
 		mountPath = strings.TrimSpace(r.FormValue("mountpoint"))
+	}
+	if mountPath == "" && r.URL.Path == "/admin.cgi" {
+		// Shoutcast-style clients often omit the mount. Use the only live
+		// mount, or the only configured mount, when there is no ambiguity.
+		mountPath = s.onlyMountPath()
 	}
 	if mountPath == "" {
 		metadataError(w, http.StatusBadRequest, "missing mount parameter")
