@@ -1,0 +1,11 @@
+services:
+  icehls:
+    build: .
+    image: icehls:latest
+    container_name: icehls
+    restart: unless-stopped
+    ports:
+      - "8080:8080"   # web GUI + HLS
+      - "8000:8000"   # Icecast source push
+    volumes:
+      - ./data:/config
