@@ -33,6 +33,8 @@ type Config struct {
 	AdminPassword  string        `json:"admin_password"`
 	Mounts         []MountConfig `json:"mounts"`
 	HLS            HLSConfig     `json:"hls"`
+	UpdateCheck    bool          `json:"update_check"` // check GitHub for new versions
+	AutoUpdate     bool          `json:"auto_update"`  // install new versions and restart
 }
 
 func DefaultConfig() *Config {
@@ -44,7 +46,8 @@ func DefaultConfig() *Config {
 		Mounts: []MountConfig{
 			{Path: "/stream", Name: "Main stream"},
 		},
-		HLS: HLSConfig{SegmentDuration: 4, PlaylistSize: 6},
+		HLS:         HLSConfig{SegmentDuration: 4, PlaylistSize: 6},
+		UpdateCheck: true,
 	}
 }
 
