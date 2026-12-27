@@ -1,0 +1,9 @@
+# local binaries and runtime data
+dist/
+data/
+icehls.json
+*.exe
+
+# vendored hls.js (Apache-2.0, fetched from jsDelivr). The admin page uses the
+# CDN copy when this file is not present.
+web/hls.min.js
