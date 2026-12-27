@@ -44,6 +44,11 @@ const (
 	listenerTTL        = 15 * time.Second
 	listenerPruneEvery = 2 * time.Second // prune stale listeners at most this often
 	listenerTouchEvery = 2 * time.Second // update a listener at most this often
+
+	// bitrateWindow is the averaging time for the reported stream bitrate.
+	// Encoder bitrate often changes from frame to frame (VBR). A steady
+	// average keeps player buffer estimates and status output stable.
+	bitrateWindow = 3.0 // seconds
 )
 
 // PTS of the first frame after a source connects (10 seconds).
@@ -72,6 +77,7 @@ type Mount struct {
 	stationGenre string
 	stationURL   string
 	title        atomic.Value // string; read without taking mu on the raw relay
+	metaBlock    atomic.Value // []byte; cached ICY metadata block for the title
 
 	segments    []Segment
 	nextSeq     uint64
@@ -89,8 +95,12 @@ type Mount struct {
 	plCache []byte
 
 	// rawSubs holds active listeners on the raw Icecast-style relay.
-	// Guarded by mu.
-	rawSubs map[*rawSub]struct{}
+	// rawRing keeps recent frames for burst-on-connect, and bitBytes and
+	// bitDur average the reported bitrate. All are guarded by mu.
+	rawSubs  map[*rawSub]struct{}
+	rawRing  rawRing
+	bitBytes int64
+	bitDur   float64
 
 	// Listener state has its own lock so that frequent HLS requests do not
 	// wait for segment muxing (and the other way around).
@@ -131,6 +141,7 @@ func newMount(cfg MountConfig, h HLSConfig) *Mount {
 		notify:       make(chan struct{}),
 	}
 	m.title.Store("")
+	m.metaBlock.Store(icyMetaBlock(""))
 	return m
 }
 
@@ -178,7 +189,11 @@ func (m *Mount) StartSource(codec, remote string, station StationInfo) error {
 	m.stationDesc = truncateText(station.Description, 500)
 	m.stationGenre = truncateText(station.Genre, 200)
 	m.stationURL = truncateText(station.URL, 500)
-	m.title.Store(truncateText(station.Title, 500))
+	title := truncateText(station.Title, 500)
+	m.title.Store(title)
+	m.metaBlock.Store(icyMetaBlock(title))
+	m.rawRing.reset()
+	m.bitBytes, m.bitDur = 0, 0
 	m.lm.Lock()
 	m.peak = 0
 	m.lastPrune = time.Time{}
@@ -208,10 +223,22 @@ func (m *Mount) currentTitle() string {
 	return ""
 }
 
+var emptyIcyMetaBlock = []byte{0}
+
+// currentMetaBlock returns the cached ICY metadata block without taking m.mu.
+func (m *Mount) currentMetaBlock() []byte {
+	if v, ok := m.metaBlock.Load().([]byte); ok && len(v) > 0 {
+		return v
+	}
+	return emptyIcyMetaBlock
+}
+
 // SetTitle sets the current song title (icy-title). An empty title clears it.
 func (m *Mount) SetTitle(title string) {
 	m.mu.Lock()
-	m.title.Store(truncateText(title, 500))
+	title = truncateText(title, 500)
+	m.title.Store(title)
+	m.metaBlock.Store(icyMetaBlock(title))
 	m.mu.Unlock()
 }
 
@@ -273,10 +300,22 @@ func (m *Mount) Feed(f AudioFrame) error {
 	}
 	m.sampleRate = f.SampleRate
 	m.channels = f.Channels
-	m.bitrate = f.Bitrate
 	m.profile = ""
 	if f.Codec == "aac" {
 		m.profile = f.Profile
+	}
+	// Average the bitrate over a short window. A single VBR frame can be
+	// far above or below the true stream rate, and that makes players and
+	// status readers see a changing stream rate.
+	m.bitBytes += int64(len(f.Data))
+	m.bitDur += float64(f.Samples) / float64(f.SampleRate)
+	if m.bitDur >= bitrateWindow {
+		if br := int(float64(m.bitBytes) * 8 / m.bitDur); br > 0 {
+			m.bitrate = br
+		}
+		m.bitBytes, m.bitDur = 0, 0
+	} else if m.bitrate == 0 {
+		m.bitrate = f.Bitrate
 	}
 
 	if len(m.cur) == 0 {
@@ -292,8 +331,15 @@ func (m *Mount) Feed(f AudioFrame) error {
 	m.curPTS += durTicks
 	m.curDur += float64(f.Samples) / float64(f.SampleRate)
 
+	// Keep a copy of the frame for the start burst, and share that same
+	// immutable copy with all live raw listeners.
+	dur := time.Duration(float64(f.Samples) * float64(time.Second) / float64(f.SampleRate))
+	if dur <= 0 {
+		dur = time.Millisecond
+	}
+	frame := rawFrame{data: append([]byte(nil), f.Data...), dur: dur}
+	m.rawRing.add(frame)
 	if len(m.rawSubs) > 0 {
-		frame := append([]byte(nil), f.Data...)
 		for sub := range m.rawSubs {
 			select {
 			case sub.ch <- frame:
