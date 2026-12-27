@@ -37,6 +37,7 @@ type StationInfo struct {
 	Description string
 	Genre       string
 	URL         string
+	Title       string
 }
 
 const (
@@ -70,7 +71,7 @@ type Mount struct {
 	stationDesc  string
 	stationGenre string
 	stationURL   string
-	title        string
+	title        atomic.Value // string; read without taking mu on the raw relay
 
 	segments    []Segment
 	nextSeq     uint64
@@ -122,13 +123,15 @@ func clampHLS(h HLSConfig) (float64, int) {
 
 func newMount(cfg MountConfig, h HLSConfig) *Mount {
 	d, n := clampHLS(h)
-	return &Mount{
+	m := &Mount{
 		cfg:          cfg,
 		segDuration:  d,
 		playlistSize: n,
 		listeners:    map[string]time.Time{},
 		notify:       make(chan struct{}),
 	}
+	m.title.Store("")
+	return m
 }
 
 func (m *Mount) update(cfg MountConfig, h HLSConfig) {
@@ -175,7 +178,7 @@ func (m *Mount) StartSource(codec, remote string, station StationInfo) error {
 	m.stationDesc = truncateText(station.Description, 500)
 	m.stationGenre = truncateText(station.Genre, 200)
 	m.stationURL = truncateText(station.URL, 500)
-	m.title = ""
+	m.title.Store(truncateText(station.Title, 500))
 	m.lm.Lock()
 	m.peak = 0
 	m.lastPrune = time.Time{}
@@ -190,10 +193,25 @@ func (m *Mount) StartSource(codec, remote string, station StationInfo) error {
 	return nil
 }
 
+func (m *Mount) isActive() bool {
+	m.mu.Lock()
+	active := m.active
+	m.mu.Unlock()
+	return active
+}
+
+// currentTitle returns the current song title without taking m.mu.
+func (m *Mount) currentTitle() string {
+	if v, ok := m.title.Load().(string); ok {
+		return v
+	}
+	return ""
+}
+
 // SetTitle sets the current song title (icy-title). An empty title clears it.
 func (m *Mount) SetTitle(title string) {
 	m.mu.Lock()
-	m.title = truncateText(title, 500)
+	m.title.Store(truncateText(title, 500))
 	m.mu.Unlock()
 }
 
@@ -483,7 +501,9 @@ type MountSnapshot struct {
 
 func (m *Mount) snapshot(now time.Time) MountSnapshot {
 	m.lm.Lock()
-	m.pruneListenersLocked(now)
+	if now.Sub(m.lastPrune) >= listenerPruneEvery {
+		m.pruneListenersLocked(now)
+	}
 	listeners := len(m.listeners)
 	peak := m.peak
 	m.lm.Unlock()
@@ -506,7 +526,7 @@ func (m *Mount) snapshot(now time.Time) MountSnapshot {
 		StationDesc:  m.stationDesc,
 		StationGenre: m.stationGenre,
 		StationURL:   m.stationURL,
-		Title:        m.title,
+		Title:        m.currentTitle(),
 		Listeners:    listeners,
 		ListenerPeak: peak,
 		BytesSent:    m.bytesSent.Load(),
