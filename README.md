@@ -12,7 +12,8 @@ It does not transcode, so the CPU load stays low even with many listeners.
 - HLS output (MPEG-TS, 188-byte packets) per mount point. Segments are shared
   in memory, so each listener costs almost no CPU.
 - No transcoding and no ffmpeg. MP3 and ADTS AAC frames are passed through.
-- AAC profile detection (Main, LC, SSR, LTP).
+- AAC profile detection: Main, LC, SSR and LTP from the ADTS header, and
+  HE-AAC (SBR) from the audio frames.
 - Icecast-compatible metadata: `icy-name` and other station headers from the
   source, song titles via `/admin/metadata`.
 - Icecast-compatible status endpoints: `/status-json.xsl`, `/status.xsl` and
@@ -170,9 +171,12 @@ replaced atomically.
 
 ## Notes
 
-- Codecs: MP3 (MPEG 1/2/2.5 Layer III) and ADTS AAC. HE-AAC passes through
-  unchanged, but ADTS streams show the `LC` profile because the ADTS header has
-  no SBR field. Ogg, Opus and Vorbis sources are refused.
+- Codecs: MP3 (MPEG 1/2/2.5 Layer III) and ADTS AAC. The ADTS header gives
+  the AAC profile (Main, LC, SSR, LTP). HE-AAC (SBR) has no ADTS flag, so
+  IceHLS checks the first frames for SBR data and then reports the profile as
+  `HE-AAC`. This works for mono and stereo streams. Sample rate and channel
+  count stay the core values from the ADTS header. Ogg, Opus and Vorbis sources
+  are refused.
 - CPU and memory: frames are parsed and muxed once per source, not per
   listener. The muxer reuses its buffers, so steady-state muxing allocates no
   memory per packet. Segment data is shared between listeners.
