@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/kardianos/service"
 )
 
 //go:embed web
@@ -46,6 +48,7 @@ type Server struct {
 
 	upd          *updater
 	underService bool
+	svc          service.Service
 	restarting   atomic.Bool
 
 	// Server statistics since start.

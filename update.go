@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kardianos/service"
 )
 
 const (
@@ -524,10 +526,16 @@ func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	version := strings.TrimPrefix(rel.TagName, "v")
 	s.log.Printf("updated IceHLS to %s (%s)", version, exe)
-	restarting := !(runtime.GOOS == "windows" && s.underService)
 	msg := "Update installed. The server restarts now."
-	if !restarting {
-		msg = "Update installed. Restart the IceHLS Windows service to use version " + version + "."
+	restarting := true
+	serviceMode := s.windowsServiceMode()
+	if serviceMode {
+		if s.restartWindowsService(version) {
+			msg = "Update installed. The IceHLS Windows service restarts now."
+		} else {
+			msg = "Update installed, but IceHLS could not restart the Windows service automatically. Restart the IceHLS Windows service by hand to use version " + version + "."
+			restarting = false
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":         true,
@@ -535,7 +543,7 @@ func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
 		"version":    version,
 		"restarting": restarting,
 	})
-	if restarting {
+	if restarting && !serviceMode {
 		go func() {
 			time.Sleep(600 * time.Millisecond)
 			s.restartForUpdate()
@@ -558,14 +566,50 @@ func (s *Server) installUpdateNow() {
 	}
 	version := strings.TrimPrefix(rel.TagName, "v")
 	s.log.Printf("updated IceHLS to %s (%s)", version, exe)
-	if runtime.GOOS == "windows" && s.underService {
-		s.log.Printf("restart the IceHLS Windows service to use version %s", version)
+	if s.windowsServiceMode() {
+		s.restartWindowsService(version)
 		return
 	}
 	go func() {
 		time.Sleep(600 * time.Millisecond)
 		s.restartForUpdate()
 	}()
+}
+
+// windowsServiceMode reports whether IceHLS runs as a Windows service.
+func (s *Server) windowsServiceMode() bool {
+	return runtime.GOOS == "windows" && s.underService
+}
+
+// restartWindowsService starts a helper that stops and starts the IceHLS
+// Windows service. A service process exits when Windows stops it, so it cannot
+// start itself again. It returns false and logs the manual restart instruction
+// when the helper cannot start. It never starts a new process outside the
+// service manager.
+func (s *Server) restartWindowsService(version string) bool {
+	fail := func(err error) bool {
+		s.log.Printf("automatic service restart failed: %v. Restart the IceHLS Windows service by hand to use version %s.", err, version)
+		return false
+	}
+	if s.svc == nil {
+		return fail(errors.New("service manager is not available"))
+	}
+	st, err := s.svc.Status()
+	if err != nil {
+		return fail(fmt.Errorf("cannot read the service state: %w", err))
+	}
+	if st != service.StatusRunning {
+		return fail(errors.New("the IceHLS service is not running"))
+	}
+	exe, err := executablePath()
+	if err != nil {
+		return fail(fmt.Errorf("cannot find the program file: %w", err))
+	}
+	if err := startRestartHelper(exe); err != nil {
+		return fail(fmt.Errorf("cannot start the restart helper: %w", err))
+	}
+	s.log.Printf("restarting the IceHLS Windows service for the update")
+	return true
 }
 
 func (s *Server) restartForUpdate() {
