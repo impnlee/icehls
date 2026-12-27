@@ -68,7 +68,7 @@ func requestScheme(r *http.Request) string {
 }
 
 func hlsURLFor(r *http.Request, mountPath string) string {
-	return fmt.Sprintf("%s://%s/hls/%s/index.m3u8", requestScheme(r), r.Host, strings.TrimPrefix(mountPath, "/"))
+	return fmt.Sprintf("%s://%s/%s/index.m3u8", requestScheme(r), r.Host, strings.TrimPrefix(mountPath, "/"))
 }
 
 func sourcePortOf(addr string) string {
