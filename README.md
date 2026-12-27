@@ -22,6 +22,10 @@ It does not transcode, so the CPU load stays low even with many listeners.
 - Web admin page with live status and an audio preview player.
 - Live configuration: web port and source port change when you save, with no
   restart. A busy port is refused and nothing is saved.
+- Automatic version check against GitHub releases, with one-click self-update
+  in the admin page and an optional fully automatic update mode.
+- Release workflow: a `v*` tag builds Windows, Linux and macOS zips and
+  attaches them to the GitHub release.
 - Runs as a Docker container, a Windows service, a systemd service or a
   plain binary. One static binary, no runtime dependencies.
 
@@ -76,6 +80,16 @@ go build -trimpath -ldflags="-s -w" -o icehls .
 Flags: `-config <path>`, `-listen <host:port>`, `-source-listen <host:port>`,
 `-version`. Flags override the config file for that run only.
 
+To update a binary from the command line:
+
+```sh
+./icehls update
+```
+
+It checks GitHub for a newer release, downloads the zip for your OS and CPU,
+checks the checksum, and replaces the running program file. Start the server
+again to use the new version.
+
 ## Push audio
 
 The default login for encoders is user `source`, password `changeme`. The
@@ -106,6 +120,7 @@ Station name and description come from the source headers `icy-name`,
 - Icecast status JSON: `http://SERVER:8080/status-json.xsl`
 - Icecast-style status page: `http://SERVER:8080/status.xsl`
 - Admin page: `http://SERVER:8080/admin/` (user `admin`, password `changeme`)
+- Update status (admin login): `http://SERVER:8080/api/update`
 - Health check: `http://SERVER:8080/healthz`
 
 HLS listeners can use any player that supports HLS (Safari, hls.js, VLC, TiviMate,
@@ -156,7 +171,9 @@ empty `song=` clears the title. The title resets when a new source connects.
   "hls": {
     "segment_duration": 4,
     "playlist_size": 6
-  }
+  },
+  "update_check": true,
+  "auto_update": false
 }
 ```
 
@@ -165,9 +182,62 @@ empty `song=` clears the title. The title resets when a new source connects.
 - `mounts[].password`: optional per-mount source password.
 - `hls.segment_duration`: 2 to 15 seconds. Shorter means lower delay.
 - `hls.playlist_size`: 3 to 30 segments in the playlist.
+- `update_check`: ask GitHub for the latest release when the server starts and
+  every 6 hours. Default `true`.
+- `auto_update`: install a newer release, replace the program file and
+  restart the server without a click. Default `false`.
 
 The admin page can change all of these. The file is written with mode 0600 and
 replaced atomically.
+
+## Releases
+
+The GitHub Actions workflow in `.github/workflows/release.yml` runs when you
+push a version tag:
+
+```sh
+git tag v1.1.0
+git push origin v1.1.0
+```
+
+It builds and attaches one zip per target plus `checksums.txt`:
+
+- `icehls-windows-amd64.zip` (`icehls.exe` and `README.md`)
+- `icehls-linux-amd64.zip`, `icehls-linux-arm64.zip`
+- `icehls-darwin-amd64.zip`, `icehls-darwin-arm64.zip`
+
+The version tag (without the leading `v`) is written into the binary, so
+`icehls -version` matches the release.
+
+## Updates
+
+IceHLS compares its own version with the latest GitHub release of
+`impnlee/icehls`. The admin page shows the result and has buttons to check
+again and to install an update.
+
+- **Check only:** with `update_check: true`, the server checks at start and
+every 6 hours. No file is changed.
+- **Automatic update:** with `auto_update: true`, a newer release is installed
+as soon as it is found. The new zip is checked against `checksums.txt`, the
+program file is replaced, and the server restarts.
+- **Manual install:** click **Update now** in the admin page, or call:
+
+```sh
+curl -u admin:PASSWORD -X POST http://SERVER:8080/api/update \
+  -H 'Content-Type: application/json' -d '{"action":"install"}'
+```
+
+`GET /api/update` returns the current and latest version, and
+`POST /api/update` with `{"action":"check"}` checks GitHub at once. Both need
+the admin password.
+
+Notes: the config file is not changed by an update. On Linux and macOS the
+new binary is swapped in and the process restarts itself. On Windows the old
+`icehls.exe` is kept as `icehls.exe.old` and removed at the next start; when
+IceHLS runs as a Windows service, restart the service to load the new
+version. In Docker, update the image instead and keep these options off. If
+the server cannot write next to its own program file, the update fails with
+a clear error and nothing is changed.
 
 ## Notes
 
