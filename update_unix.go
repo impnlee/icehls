@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"syscall"
 )
@@ -20,3 +21,8 @@ func restartProcess(exePath string, args []string) error {
 }
 
 func cleanupOldExecutable() {}
+
+// startRestartHelper is only used on Windows services.
+func startRestartHelper(exe string) error {
+	return errors.New("service restart helper is only for Windows")
+}

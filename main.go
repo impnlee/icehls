@@ -17,7 +17,7 @@ import (
 )
 
 // appVersion can be set at build time with -ldflags "-X main.appVersion=x.y.z".
-var appVersion = "1.1.0"
+var appVersion = "1.2.0"
 
 var logger = log.New(os.Stdout, "", log.LstdFlags)
 
@@ -118,8 +118,20 @@ func main() {
 
 	switch sub {
 	case "install", "uninstall", "start", "stop", "restart":
+		if sub == "restart" {
+			// When the server restarts itself after an update, give the HTTP
+			// reply time to reach the admin page before the service stops.
+			time.Sleep(1 * time.Second)
+		}
 		if err := service.Control(svc, sub); err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", sub, err)
+			// A detached restart helper has no console, so also write the error
+			// to the Windows event log (where the service logs its messages).
+			if sub == "restart" && !service.Interactive() {
+				if sys, lerr := svc.SystemLogger(nil); lerr == nil {
+					sys.Errorf("restart: %v", err)
+				}
+			}
 			os.Exit(1)
 		}
 		fmt.Println("service", sub, "OK")
@@ -153,6 +165,7 @@ func main() {
 	}
 	srv := NewServer(cfg, configPath, logger)
 	srv.underService = !service.Interactive()
+	srv.svc = svc
 	prg.srv = srv
 
 	if service.Interactive() {
