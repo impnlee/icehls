@@ -479,8 +479,6 @@ type MountSnapshot struct {
 	ListenerPeak int
 	BytesSent    int64
 	Segments     int
-	SegDuration  float64
-	PlaylistSize int
 }
 
 func (m *Mount) snapshot(now time.Time) MountSnapshot {
@@ -513,7 +511,5 @@ func (m *Mount) snapshot(now time.Time) MountSnapshot {
 		ListenerPeak: peak,
 		BytesSent:    m.bytesSent.Load(),
 		Segments:     len(m.segments),
-		SegDuration:  m.segDuration,
-		PlaylistSize: m.playlistSize,
 	}
 }
