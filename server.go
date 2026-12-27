@@ -329,7 +329,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/status.xsl", http.StatusFound)
 	})
-	mux.HandleFunc("/admin/metadata", s.handleMetadata)
+	for _, path := range []string{"/admin/metadata", "/admin/metadata.xsl", "/admin/metadata.json", "/admin.cgi"} {
+		mux.HandleFunc(path, s.handleMetadata)
+	}
 	mux.Handle("/admin/", http.StripPrefix("/admin/", fileServer))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
