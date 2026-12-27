@@ -102,6 +102,8 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleStatus(w, r)
+	case "/api/update":
+		s.handleUpdate(w, r)
 	case "/api/config":
 		switch r.Method {
 		case http.MethodGet:

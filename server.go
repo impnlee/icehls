@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -43,6 +44,10 @@ type Server struct {
 
 	startedAt time.Time
 
+	upd          *updater
+	underService bool
+	restarting   atomic.Bool
+
 	stopOnce sync.Once
 	stopCh   chan struct{}
 	wg       sync.WaitGroup
@@ -57,6 +62,7 @@ func NewServer(cfg *Config, cfgPath string, l *log.Logger) *Server {
 		conns:     map[net.Conn]struct{}{},
 		stopCh:    make(chan struct{}),
 		startedAt: time.Now(),
+		upd:       newUpdater(l),
 	}
 	for _, mc := range cfg.Mounts {
 		s.mounts[mc.Path] = newMount(mc, cfg.HLS)
@@ -81,6 +87,12 @@ func (s *Server) Serve() error {
 	go func() {
 		defer s.wg.Done()
 		s.maintenance()
+	}()
+
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.updateLoop()
 	}()
 
 	<-s.stopCh
