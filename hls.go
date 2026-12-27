@@ -42,6 +42,7 @@ type StationInfo struct {
 const (
 	listenerTTL        = 15 * time.Second
 	listenerPruneEvery = 2 * time.Second // prune stale listeners at most this often
+	listenerTouchEvery = 2 * time.Second // update a listener at most this often
 )
 
 // PTS of the first frame after a source connects (10 seconds).
@@ -99,8 +100,8 @@ type Mount struct {
 
 func clampHLS(h HLSConfig) (float64, int) {
 	d := h.SegmentDuration
-	if d < 2 {
-		d = 2
+	if d < 1 {
+		d = 1
 	}
 	if d > 15 {
 		d = 15
@@ -256,7 +257,7 @@ func (m *Mount) Feed(f AudioFrame) error {
 	if len(m.cur) == 0 {
 		m.curDisc = m.pendingDisc
 		m.pendingDisc = false
-		m.cur = append(m.cur[:0], m.mux.Tables()...)
+		m.cur = m.mux.AppendTables(m.cur[:0])
 	}
 	durTicks := int64(f.Samples) * 90000 / int64(f.SampleRate)
 	if durTicks <= 0 {
@@ -405,12 +406,17 @@ func (m *Mount) pruneListenersLocked(now time.Time) {
 
 // touch marks one listener IP as active. Stale entries are removed at most
 // every listenerPruneEvery, so the cost stays constant however many
-// listeners there are.
+// listeners there are. A client seen within listenerTouchEvery is not
+// written again, so a burst of requests costs one map write.
 func (m *Mount) touch(ip string) {
 	now := time.Now()
 	m.lm.Lock()
 	if now.Sub(m.lastPrune) >= listenerPruneEvery {
 		m.pruneListenersLocked(now)
+	}
+	if t, ok := m.listeners[ip]; ok && now.Sub(t) < listenerTouchEvery {
+		m.lm.Unlock()
+		return
 	}
 	m.listeners[ip] = now
 	if len(m.listeners) > m.peak {

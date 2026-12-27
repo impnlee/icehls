@@ -85,8 +85,8 @@
         <legend>HLS</legend>
         <div class="form-grid">
           <label>Segment duration (seconds)
-            <input name="segment_duration" type="number" min="2" max="15" step="0.5" required>
-            <span class="hint">2 to 15. Shorter means lower delay, more requests.</span>
+            <input name="segment_duration" type="number" min="1" max="15" step="0.5" required>
+            <span class="hint">1 to 15. Shorter means lower latency to listeners, more requests.</span>
           </label>
           <label>Playlist size (segments)
             <input name="playlist_size" type="number" min="3" max="30" step="1" required>
