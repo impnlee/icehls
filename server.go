@@ -276,11 +276,9 @@ func (s *Server) Shutdown(timeout time.Duration) {
 		if sourceLn != nil {
 			sourceLn.Close()
 		}
-		if httpSrv != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			httpSrv.Shutdown(ctx)
-			cancel()
-		}
+		// Drop the sources first. StopSource closes raw audio listeners, so
+		// long-lived stream requests finish and HTTP shutdown does not wait
+		// for its full timeout.
 		s.connsMu.Lock()
 		for c := range s.conns {
 			c.Close()
@@ -288,6 +286,11 @@ func (s *Server) Shutdown(timeout time.Duration) {
 		s.connsMu.Unlock()
 		for _, m := range s.mounts {
 			m.StopSource()
+		}
+		if httpSrv != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			httpSrv.Shutdown(ctx)
+			cancel()
 		}
 	})
 }
@@ -340,21 +343,23 @@ func (s *Server) routes(mux *http.ServeMux) {
 	})
 }
 
-// handleMountAlias serves HLS on the short mount path, so a listener can use
-// /stream, /stream/index.m3u8 and /stream/seg_N.ts in place of /hls/stream/...
-// The bare mount path returns the playlist directly, with no redirect.
+// handleMountAlias serves the Icecast-style raw audio relay on the bare mount
+// path (/stream), and HLS on /stream/index.m3u8 and /stream/seg_N.ts in place
+// of /hls/stream/... This keeps old Icecast players and <audio> tags working,
+// and gives HLS players a direct playlist URL with no redirect.
 func (s *Server) handleMountAlias(w http.ResponseWriter, r *http.Request) bool {
 	rest := strings.TrimPrefix(r.URL.Path, "/")
 	name, file, _ := strings.Cut(rest, "/")
-	if name == "" || s.mountByPath("/"+name) == nil {
+	m := s.mountByPath("/" + name)
+	if name == "" || m == nil {
 		return false
 	}
-	nr := r.Clone(r.Context())
 	if file == "" {
-		nr.URL.Path = "/hls/" + name + "/index.m3u8"
-	} else {
-		nr.URL.Path = "/hls/" + rest
+		s.handleRawStream(w, r, m)
+		return true
 	}
+	nr := r.Clone(r.Context())
+	nr.URL.Path = "/hls/" + rest
 	s.handleHLS(w, nr)
 	return true
 }
