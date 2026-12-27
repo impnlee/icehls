@@ -4,6 +4,9 @@ data/
 icehls.json
 *.exe
 
+# benchmark scratch files and results
+.bench/
+
 # vendored hls.js (Apache-2.0, fetched from jsDelivr). The admin page uses the
 # CDN copy when this file is not present.
 web/hls.min.js
