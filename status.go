@@ -94,18 +94,22 @@ func (s *Server) handleStatusJSON(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now()
+	snaps := s.mountSnapshots(now)
 	sources := make([]iceSource, 0, 2)
-	for _, snap := range s.mountSnapshots(now) {
+	totalListeners, liveMounts := 0, 0
+	for _, snap := range snaps {
+		totalListeners += snap.Listeners
 		if !snap.Active {
 			continue
 		}
+		liveMounts++
 		if filter != "" && snap.Path != filter {
 			continue
 		}
 		sources = append(sources, makeIceSource(r, snap))
 	}
+	totalMounts := len(snaps)
 
-	totalListeners, liveMounts, totalMounts := s.countListeners(now)
 	s.noteListenerPeak(totalListeners)
 	host := requestHostName(r)
 	icestats := map[string]any{
@@ -327,7 +331,15 @@ func (s *Server) handleStatusPage(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	base := requestScheme(r) + "://" + r.Host
 	host := requestHostName(r)
-	totalListeners, liveMounts, totalMounts := s.countListeners(now)
+	snaps := s.mountSnapshots(now)
+	totalListeners, liveMounts := 0, 0
+	for _, snap := range snaps {
+		totalListeners += snap.Listeners
+		if snap.Active {
+			liveMounts++
+		}
+	}
+	totalMounts := len(snaps)
 	s.noteListenerPeak(totalListeners)
 	uptimeSec := int64(now.Sub(s.startedAt).Seconds())
 	if uptimeSec < 0 {
@@ -360,7 +372,7 @@ func (s *Server) handleStatusPage(w http.ResponseWriter, r *http.Request) {
 		StreamsURL:     base + "/api/streams",
 		MetadataURL:    base + "/admin/metadata",
 	}
-	for _, snap := range s.mountSnapshots(now) {
+	for _, snap := range snaps {
 		if !snap.Active {
 			continue
 		}
