@@ -116,6 +116,7 @@ function renderMounts(mounts) {
     }
     if (m.description) card.appendChild(el('div', 'hint', m.description));
 
+    if (m.stream_url) card.appendChild(urlRow('Audio stream (Icecast)', m.stream_url));
     card.appendChild(urlRow('HLS playlist', m.hls_url));
     card.appendChild(urlRow('Encoder URL (Icecast push)', m.encoder_url));
 
