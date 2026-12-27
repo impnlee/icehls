@@ -1,0 +1,298 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// icyMetaInt is the number of audio bytes between ICY metadata blocks on the
+// raw Icecast-style relay. 16000 bytes is about one second at 128 kbps.
+const icyMetaInt = 16000
+
+// rawSubBuffer holds queued audio frames for one raw listener. A listener
+// that falls this far behind is dropped, so a slow client never blocks the
+// source or the other listeners.
+const rawSubBuffer = 64
+
+// rawSub is one listener on the raw Icecast-style relay of a mount.
+type rawSub struct {
+	ch chan []byte
+}
+
+// rawInfo is the state needed to start a raw listener.
+type rawInfo struct {
+	codec   string
+	bitrate int
+	sr      int
+	ch      int
+	name    string
+	desc    string
+	genre   string
+	url     string
+}
+
+func rawContentType(codec string) string {
+	if codec == "aac" {
+		return "audio/aacp"
+	}
+	return "audio/mpeg"
+}
+
+// closeRawSubsLocked closes every raw listener. The caller holds m.mu.
+func (m *Mount) closeRawSubsLocked() {
+	for sub := range m.rawSubs {
+		delete(m.rawSubs, sub)
+		close(sub.ch)
+	}
+}
+
+func (m *Mount) unsubscribeRaw(sub *rawSub) {
+	m.mu.Lock()
+	if _, ok := m.rawSubs[sub]; ok {
+		delete(m.rawSubs, sub)
+		close(sub.ch)
+	}
+	m.mu.Unlock()
+}
+
+func (m *Mount) currentTitle() string {
+	m.mu.Lock()
+	title := m.title
+	m.mu.Unlock()
+	return title
+}
+
+// rawInfoLocked builds the raw listener headers. The caller holds m.mu.
+func (m *Mount) rawInfoLocked() rawInfo {
+	name := m.stationName
+	if name == "" {
+		name = m.cfg.Name
+	}
+	return rawInfo{
+		codec:   m.codec,
+		bitrate: m.bitrate,
+		sr:      m.sampleRate,
+		ch:      m.channels,
+		name:    name,
+		desc:    m.stationDesc,
+		genre:   m.stationGenre,
+		url:     m.stationURL,
+	}
+}
+
+// rawSnapshot returns the current station info and whether the raw relay is
+// ready to serve audio (source live and codec known).
+func (m *Mount) rawSnapshot() (rawInfo, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.removed || !m.active || m.codec == "" {
+		return rawInfo{}, false
+	}
+	return m.rawInfoLocked(), true
+}
+
+// subscribeRaw waits up to wait for a live source with a known codec, then
+// adds a raw listener and returns the station info.
+func (m *Mount) subscribeRaw(ctx context.Context, wait time.Duration) (rawInfo, *rawSub, bool) {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	for {
+		m.mu.Lock()
+		if m.removed || !m.active {
+			m.mu.Unlock()
+			return rawInfo{}, nil, false
+		}
+		if m.codec != "" {
+			if m.rawSubs == nil {
+				m.rawSubs = map[*rawSub]struct{}{}
+			}
+			sub := &rawSub{ch: make(chan []byte, rawSubBuffer)}
+			m.rawSubs[sub] = struct{}{}
+			info := m.rawInfoLocked()
+			m.mu.Unlock()
+			return info, sub, true
+		}
+		ch := m.notify
+		m.mu.Unlock()
+		select {
+		case <-ch:
+		case <-timer.C:
+			return rawInfo{}, nil, false
+		case <-ctx.Done():
+			return rawInfo{}, nil, false
+		}
+	}
+}
+
+func setRawCORS(w http.ResponseWriter) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "*")
+	w.Header().Set("Access-Control-Expose-Headers", "icy-metaint, icy-name, icy-description, icy-genre, icy-url, icy-br, icy-pub, ice-audio-info")
+}
+
+func setRawHeaders(w http.ResponseWriter, info rawInfo, wantMeta bool) {
+	h := w.Header()
+	h.Set("Content-Type", rawContentType(info.codec))
+	h.Set("Cache-Control", "no-cache, no-store")
+	h.Set("Pragma", "no-cache")
+	h.Set("icy-pub", "1")
+	h.Set("icy-br", strconv.Itoa((info.bitrate+500)/1000))
+	if info.name != "" {
+		h.Set("icy-name", info.name)
+	}
+	if info.desc != "" {
+		h.Set("icy-description", info.desc)
+	}
+	if info.genre != "" {
+		h.Set("icy-genre", info.genre)
+	}
+	if info.url != "" {
+		h.Set("icy-url", info.url)
+	}
+	if info.sr > 0 || info.bitrate > 0 || info.ch > 0 {
+		h.Set("ice-audio-info", "ice-samplerate="+strconv.Itoa(info.sr)+
+			";ice-bitrate="+strconv.Itoa((info.bitrate+500)/1000)+
+			";ice-channels="+strconv.Itoa(info.ch))
+	}
+	if wantMeta {
+		h.Set("icy-metaint", strconv.Itoa(icyMetaInt))
+	}
+}
+
+func wantsIcyMetadata(r *http.Request) bool {
+	return strings.TrimSpace(r.Header.Get("Icy-MetaData")) == "1"
+}
+
+// icyMetaBlock builds one ICY metadata block: a length byte (in 16-byte
+// units) followed by the padded StreamTitle string. An empty title gives a
+// single zero length byte.
+func icyMetaBlock(title string) []byte {
+	meta := ""
+	if title != "" {
+		safe := strings.ReplaceAll(title, "'", "\u2019")
+		meta = "StreamTitle='" + safe + "';StreamUrl='';"
+	}
+	// SetTitle caps the title at 500 runes, so the block always fits the
+	// protocol limit of 255 * 16 bytes.
+	blocks := (len(meta) + 15) / 16
+	buf := make([]byte, 1+blocks*16)
+	buf[0] = byte(blocks)
+	copy(buf[1:], meta)
+	return buf
+}
+
+// handleRawStream serves the Icecast-style raw audio relay for a mount. The
+// audio frames are passed through unchanged. If the client sends
+// Icy-MetaData: 1, ICY metadata blocks with the current StreamTitle are mixed
+// in every icyMetaInt bytes.
+func (s *Server) handleRawStream(w http.ResponseWriter, r *http.Request, m *Mount) {
+	setRawCORS(w)
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	wantMeta := wantsIcyMetadata(r)
+
+	if r.Method == http.MethodHead {
+		info, ok := m.rawSnapshot()
+		if !ok {
+			w.Header().Set("Retry-After", "2")
+			http.Error(w, "stream is not live", http.StatusServiceUnavailable)
+			return
+		}
+		setRawHeaders(w, info, wantMeta)
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	info, sub, ok := m.subscribeRaw(r.Context(), 3*time.Second)
+	if !ok {
+		w.Header().Set("Retry-After", "2")
+		http.Error(w, "stream is not live", http.StatusServiceUnavailable)
+		return
+	}
+	defer m.unsubscribeRaw(sub)
+
+	setRawHeaders(w, info, wantMeta)
+	// Raw streams are long lived, so clear the server write timeout. Each
+	// frame write below gets its own short deadline instead.
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
+	w.WriteHeader(http.StatusOK)
+	flusher, _ := w.(http.Flusher)
+	if flusher != nil {
+		flusher.Flush()
+	}
+
+	ip := clientIP(r)
+	m.touch(ip)
+	lastTouch := time.Now()
+
+	metaInt := 0
+	if wantMeta {
+		metaInt = icyMetaInt
+	}
+	since := 0
+	write := func(p []byte) error {
+		_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
+		n, err := w.Write(p)
+		if n > 0 {
+			m.noteSent(int64(n))
+		}
+		return err
+	}
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case frame, ok := <-sub.ch:
+			if !ok {
+				return
+			}
+			if len(frame) == 0 {
+				continue
+			}
+			if metaInt == 0 {
+				if err := write(frame); err != nil {
+					return
+				}
+			} else {
+				data := frame
+				for len(data) > 0 {
+					room := metaInt - since
+					chunk := data
+					if len(chunk) > room {
+						chunk = chunk[:room]
+					}
+					if err := write(chunk); err != nil {
+						return
+					}
+					since += len(chunk)
+					data = data[len(chunk):]
+					if since == metaInt {
+						if err := write(icyMetaBlock(m.currentTitle())); err != nil {
+							return
+						}
+						since = 0
+					}
+				}
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+			if time.Since(lastTouch) >= time.Second {
+				m.touch(ip)
+				lastTouch = time.Now()
+			}
+		}
+	}
+}
