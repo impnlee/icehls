@@ -427,7 +427,7 @@ setInterval(updateNowPlaying, 10000);`, data.JSONURL)
       "server_name": "Your station name",
       "title": "Artist - Song title",
       "genre": "Jazz",
-      "listenurl": "%s/hls/stream/index.m3u8",
+      "listenurl": "%s/stream/index.m3u8",
       "listeners": 3,
       "bitrate": 128,
       "samplerate": 44100,
@@ -440,7 +440,7 @@ setInterval(updateNowPlaying, 10000);`, data.JSONURL)
 	if len(data.Rows) > 0 {
 		defaultMount = data.Rows[0].Mount
 	}
-	streamsBase := base + "/hls/" + strings.TrimPrefix(defaultMount, "/") + "/index.m3u8"
+	streamsBase := base + "/" + strings.TrimPrefix(defaultMount, "/") + "/index.m3u8"
 
 	data.CurlExample = fmt.Sprintf("curl -s %s", data.JSONURL)
 
