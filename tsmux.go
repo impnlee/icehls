@@ -113,16 +113,17 @@ func (m *TSMuxer) buildPSI() {
 	fillPSIPacket(m.pmtPkt[:], pidPMT, pmt)
 }
 
-// Tables returns the PAT and PMT packets for the start of a new segment.
-func (m *TSMuxer) Tables() []byte {
-	out := make([]byte, 2*tsPacketSize)
-	copy(out[:tsPacketSize], m.patPkt[:])
-	copy(out[tsPacketSize:], m.pmtPkt[:])
-	out[3] = 0x10 | (m.ccPAT & 0x0F)
-	out[tsPacketSize+3] = 0x10 | (m.ccPMT & 0x0F)
+// AppendTables appends the PAT and PMT packets for the start of a new
+// segment to dst. It does not allocate.
+func (m *TSMuxer) AppendTables(dst []byte) []byte {
+	start := len(dst)
+	dst = append(dst, m.patPkt[:]...)
+	dst = append(dst, m.pmtPkt[:]...)
+	dst[start+3] = 0x10 | (m.ccPAT & 0x0F)
+	dst[start+tsPacketSize+3] = 0x10 | (m.ccPMT & 0x0F)
 	m.ccPAT = (m.ccPAT + 1) & 0x0F
 	m.ccPMT = (m.ccPMT + 1) & 0x0F
-	return out
+	return dst
 }
 
 func encodePTS(pts int64) [5]byte {

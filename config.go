@@ -21,7 +21,7 @@ type MountConfig struct {
 
 // HLSConfig controls segmenting and the playlist window.
 type HLSConfig struct {
-	SegmentDuration float64 `json:"segment_duration"` // seconds, 2..15
+	SegmentDuration float64 `json:"segment_duration"` // seconds, 1..15
 	PlaylistSize    int     `json:"playlist_size"`    // segments in the playlist, 3..30
 }
 
@@ -46,7 +46,7 @@ func DefaultConfig() *Config {
 		Mounts: []MountConfig{
 			{Path: "/stream", Name: "Main stream"},
 		},
-		HLS:         HLSConfig{SegmentDuration: 4, PlaylistSize: 6},
+		HLS:         HLSConfig{SegmentDuration: 2, PlaylistSize: 6},
 		UpdateCheck: true,
 	}
 }
@@ -60,7 +60,7 @@ func (c *Config) Normalize() {
 		c.SourceListen = ":8000"
 	}
 	if c.HLS.SegmentDuration == 0 {
-		c.HLS.SegmentDuration = 4
+		c.HLS.SegmentDuration = 2
 	}
 	if c.HLS.PlaylistSize == 0 {
 		c.HLS.PlaylistSize = 6
@@ -114,8 +114,8 @@ func (c *Config) Validate() error {
 	if c.AdminPassword == "" {
 		return errors.New("admin_password must not be empty")
 	}
-	if c.HLS.SegmentDuration < 2 || c.HLS.SegmentDuration > 15 {
-		return errors.New("hls.segment_duration must be between 2 and 15 seconds")
+	if c.HLS.SegmentDuration < 1 || c.HLS.SegmentDuration > 15 {
+		return errors.New("hls.segment_duration must be between 1 and 15 seconds")
 	}
 	if c.HLS.PlaylistSize < 3 || c.HLS.PlaylistSize > 30 {
 		return errors.New("hls.playlist_size must be between 3 and 30")
