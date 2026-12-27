@@ -215,8 +215,8 @@ The GitHub Actions workflow in `.github/workflows/release.yml` runs when you
 push a version tag:
 
 ```sh
-git tag v1.1.0
-git push origin v1.1.0
+git tag v1.2.0
+git push origin v1.2.0
 ```
 
 It builds and attaches one zip per target plus `checksums.txt`:
@@ -235,10 +235,10 @@ IceHLS compares its own version with the latest GitHub release of
 again and to install an update.
 
 - **Check only:** with `update_check: true`, the server checks at start and
-every 6 hours. No file is changed.
+  every 6 hours. No file is changed.
 - **Automatic update:** with `auto_update: true`, a newer release is installed
-as soon as it is found. The new zip is checked against `checksums.txt`, the
-program file is replaced, and the server restarts.
+  as soon as it is found. The new zip is checked against `checksums.txt`, the
+  program file is replaced, and the server restarts.
 - **Manual install:** click **Update now** in the admin page, or call:
 
 ```sh
@@ -253,8 +253,10 @@ the admin password.
 Notes: the config file is not changed by an update. On Linux and macOS the
 new binary is swapped in and the process restarts itself. On Windows the old
 `icehls.exe` is kept as `icehls.exe.old` and removed at the next start; when
-IceHLS runs as a Windows service, restart the service to load the new
-version. In Docker, update the image instead and keep these options off. If
+IceHLS runs as a Windows service, it starts a small helper (`icehls restart`)
+that stops and starts the service, so the new version loads by itself. If the
+helper cannot start, restart the service by hand. In Docker, update the image
+instead and keep these options off. If
 the server cannot write next to its own program file, the update fails with
 a clear error and nothing is changed.
 
