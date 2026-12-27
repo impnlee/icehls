@@ -158,7 +158,6 @@ func (m *TSMuxer) Frame(out []byte, pts int64, payload []byte) []byte {
 	first := true
 	for len(pes) > 0 {
 		pkt := m.pkt[:]
-		clear(pkt)
 		pkt[0] = 0x47
 		pkt[1] = byte(pidAudio >> 8)
 		if first {
