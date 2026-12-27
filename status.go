@@ -170,17 +170,15 @@ type statusPageData struct {
 	Rows           []statusRow
 	HasRows        bool
 
-	PublicBase   string
-	AdminURL     string
-	StatusURL    string
-	JSONURL      string
-	StreamsURL   string
-	MetadataURL  string
-	JSSnippet    string
-	CurlExample  string
-	SampleJSON   string
-	UpdateTitle  string
-	SampleSource string
+	AdminURL    string
+	StatusURL   string
+	JSONURL     string
+	StreamsURL  string
+	MetadataURL string
+	JSSnippet   string
+	CurlExample string
+	SampleJSON  string
+	UpdateTitle string
 }
 
 var statusPageTmpl = template.Must(template.New("status").Parse(`<!doctype html>
@@ -368,7 +366,6 @@ func (s *Server) handleStatusPage(w http.ResponseWriter, r *http.Request) {
 		Bandwidth:      bandwidth,
 		PlaylistReqs:   s.playlistRequests.Load(),
 		SegmentReqs:    s.segRequests.Load(),
-		PublicBase:     base,
 		AdminURL:       base + "/admin/",
 		StatusURL:      base + "/status.xsl",
 		JSONURL:        base + "/status-json.xsl",
@@ -446,13 +443,10 @@ setInterval(updateNowPlaying, 10000);`, data.JSONURL)
 	if len(data.Rows) > 0 {
 		defaultMount = data.Rows[0].Mount
 	}
-	streamsBase := base + "/" + strings.TrimPrefix(defaultMount, "/")
 
 	data.CurlExample = fmt.Sprintf("curl -s %s", data.JSONURL)
 
 	data.UpdateTitle = fmt.Sprintf(`curl -u source:PASSWORD "%s?mount=%s&mode=updinfo&song=Artist+-+Title"`, data.MetadataURL, defaultMount)
-
-	data.SampleSource = streamsBase
 
 	var buf strings.Builder
 	if err := statusPageTmpl.Execute(&buf, data); err != nil {
