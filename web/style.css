@@ -24,7 +24,7 @@ body {
 
 header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 16px;
   padding: 18px 28px;
   border-bottom: 1px solid var(--line);
@@ -32,14 +32,45 @@ header {
 }
 
 .brand {
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: 0.4px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 14px;
 }
 
+/* impnlee logo and wordmark, same as impnlee.com */
+.brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  text-decoration: none;
+  color: inherit;
+}
+.brand-mark {
+  width: clamp(34px, 4.5vw, 42px);
+  height: auto;
+  filter: drop-shadow(0 4px 14px rgba(61, 107, 245, 0.55));
+}
+.brand-word {
+  font-family: "Space Grotesk", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-weight: 700;
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  background: linear-gradient(100deg, #9fe9ff 0%, #b9b6ff 55%, #d3b0ff 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+}
+.brand-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: 0.2px;
+}
 .brand small { color: var(--muted); font-weight: 500; font-size: 13px; }
 .sub { color: var(--muted); font-size: 13px; }
 
