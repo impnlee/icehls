@@ -15,6 +15,7 @@ type iceSource struct {
 	Channels          int    `json:"channels"`
 	Genre             string `json:"genre,omitempty"`
 	IceBitrate        int    `json:"ice-bitrate"`
+	Mount             string `json:"mount"`
 	Listeners         int    `json:"listeners"`
 	ListenerPeak      int    `json:"listener_peak"`
 	TotalBytesSent    int64  `json:"total_bytes_sent"`
@@ -62,6 +63,7 @@ func makeIceSource(r *http.Request, snap MountSnapshot) iceSource {
 		Channels:          snap.Channels,
 		Genre:             snap.StationGenre,
 		IceBitrate:        kbps,
+		Mount:             snap.Path,
 		Listeners:         snap.Listeners,
 		ListenerPeak:      snap.ListenerPeak,
 		TotalBytesSent:    snap.BytesSent,
@@ -136,6 +138,7 @@ func (s *Server) handleStatusJSON(w http.ResponseWriter, r *http.Request) {
 
 type statusRow struct {
 	Mount       string
+	StreamURL   string
 	ListenURL   string
 	ServerName  string
 	Description string
@@ -272,7 +275,7 @@ var statusPageTmpl = template.Must(template.New("status").Parse(`<!doctype html>
     {{range .Rows}}
     <tr>
       <td><span class="badge">&#9679;</span> <code>{{.Mount}}</code></td>
-      <td><a href="{{.ListenURL}}">HLS playlist</a></td>
+      <td><a href="{{.StreamURL}}">Audio stream</a> &middot; <a href="{{.ListenURL}}">HLS playlist</a></td>
       <td>{{.ServerName}}</td>
       <td class="desc">{{.Description}}</td>
       <td>{{.Genre}}</td>
@@ -376,9 +379,11 @@ func (s *Server) handleStatusPage(w http.ResponseWriter, r *http.Request) {
 		if !snap.Active {
 			continue
 		}
+		streamURL := hlsURLFor(r, snap.Path)
 		row := statusRow{
 			Mount:       snap.Path,
-			ListenURL:   hlsURLFor(r, snap.Path),
+			StreamURL:   streamURL,
+			ListenURL:   streamURL + "/index.m3u8",
 			ServerName:  snap.Name,
 			Description: snap.Description,
 			Genre:       snap.StationGenre,
@@ -427,6 +432,7 @@ setInterval(updateNowPlaying, 10000);`, data.JSONURL)
       "server_name": "Your station name",
       "title": "Artist - Song title",
       "genre": "Jazz",
+      "mount": "/stream",
       "listenurl": "%s/stream",
       "listeners": 3,
       "bitrate": 128,
