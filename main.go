@@ -17,7 +17,7 @@ import (
 )
 
 // appVersion can be set at build time with -ldflags "-X main.appVersion=x.y.z".
-var appVersion = "1.5.0"
+var appVersion = "1.6.0"
 
 var logger = log.New(os.Stdout, "", log.LstdFlags)
 
