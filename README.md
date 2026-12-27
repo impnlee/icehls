@@ -115,9 +115,10 @@ Station name and description come from the source headers `icy-name`,
 
 ## Listen
 
-- HLS playlist: `http://SERVER:8080/stream/index.m3u8` (short form) or
-  `http://SERVER:8080/hls/stream/index.m3u8`; `http://SERVER:8080/stream`
-  redirects to the playlist. Use the web port (`listen`), not the source port.
+- HLS playlist: `http://SERVER:8080/stream/index.m3u8`;
+  `http://SERVER:8080/stream` redirects to the playlist. The longer
+  `http://SERVER:8080/hls/stream/index.m3u8` also works. Use the web port
+  (`listen`), not the source port.
 - Public stream API: `http://SERVER:8080/api/streams`
 - Icecast status JSON: `http://SERVER:8080/status-json.xsl`
 - Icecast-style status page: `http://SERVER:8080/status.xsl`
