@@ -130,8 +130,10 @@ func (s *Server) startListeners(listen, sourceListen string) error {
 func (s *Server) startHTTPLocked(ln net.Listener) {
 	srv := &http.Server{
 		Handler:           s.mux,
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       120 * time.Second,
+		ReadHeaderTimeout: 5 * time.Second,
+		WriteTimeout:      30 * time.Second, // also covers the playlist wait
+		IdleTimeout:       30 * time.Second, // free idle listener connections sooner
+		MaxHeaderBytes:    16 << 10,         // less memory per connection
 	}
 	s.httpSrv = srv
 	s.wg.Add(1)

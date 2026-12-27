@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -38,7 +39,10 @@ type StationInfo struct {
 	URL         string
 }
 
-const listenerTTL = 15 * time.Second
+const (
+	listenerTTL        = 15 * time.Second
+	listenerPruneEvery = 2 * time.Second // prune stale listeners at most this often
+)
 
 // PTS of the first frame after a source connects (10 seconds).
 const ptsBase = 10 * 90000
@@ -78,9 +82,18 @@ type Mount struct {
 	curDisc bool
 	mux     *TSMuxer
 
+	// plCache is the rendered playlist. It is rebuilt only when the segment
+	// window changes, and is never modified after it is built.
+	plCache []byte
+
+	// Listener state has its own lock so that frequent HLS requests do not
+	// wait for segment muxing (and the other way around).
+	lm        sync.Mutex
 	listeners map[string]time.Time
 	peak      int
-	bytesSent int64
+	lastPrune time.Time
+
+	bytesSent atomic.Int64
 	notify    chan struct{}
 }
 
@@ -157,8 +170,11 @@ func (m *Mount) StartSource(codec, remote string, station StationInfo) error {
 	m.stationGenre = truncateText(station.Genre, 200)
 	m.stationURL = truncateText(station.URL, 500)
 	m.title = ""
+	m.lm.Lock()
 	m.peak = 0
-	m.bytesSent = 0
+	m.lastPrune = time.Time{}
+	m.lm.Unlock()
+	m.bytesSent.Store(0)
 	m.cur = nil
 	m.curDur = 0
 	m.curPTS = ptsBase
@@ -271,23 +287,34 @@ func (m *Mount) flushLocked() {
 	m.cur = nil
 	m.curDur = 0
 	m.curDisc = false
+	m.plCache = nil
 	m.segments = append(m.segments, seg)
 	m.trimLocked()
 	m.broadcastLocked()
 }
 
 func (m *Mount) trimLocked() {
+	changed := false
 	for len(m.segments) > m.playlistSize {
 		if m.segments[0].Discontinuity {
 			m.discSeq++
 		}
 		copy(m.segments, m.segments[1:])
 		m.segments = m.segments[:len(m.segments)-1]
+		changed = true
+	}
+	if changed {
+		m.plCache = nil
 	}
 }
 
 // playlistLocked renders the HLS media playlist from the segment window.
+// The result is cached until the window changes, so serving many listeners
+// costs no formatting work per request.
 func (m *Mount) playlistLocked() []byte {
+	if m.plCache != nil {
+		return m.plCache
+	}
 	if len(m.segments) == 0 {
 		return nil
 	}
@@ -314,14 +341,20 @@ func (m *Mount) playlistLocked() []byte {
 		}
 		fmt.Fprintf(&b, "#EXTINF:%.3f,\n%s\n", s.Duration, s.Name)
 	}
-	return []byte(b.String())
+	m.plCache = []byte(b.String())
+	return m.plCache
 }
 
 // playlist returns the current playlist. When the source is live but no
-// segment is ready yet, it waits up to wait for the first segment.
+// segment is ready yet, it waits up to wait for the first segment. The
+// returned bytes are shared and must not be modified.
 func (m *Mount) playlist(ctx context.Context, wait time.Duration) ([]byte, bool) {
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 	for {
 		m.mu.Lock()
 		pl := m.playlistLocked()
@@ -335,6 +368,9 @@ func (m *Mount) playlist(ctx context.Context, wait time.Duration) ([]byte, bool)
 		}
 		if !active || removed {
 			return nil, false
+		}
+		if timer == nil {
+			timer = time.NewTimer(wait)
 		}
 		select {
 		case <-ch:
@@ -358,39 +394,42 @@ func (m *Mount) segment(name string) (*Segment, bool) {
 	return nil, false
 }
 
-func (m *Mount) touch(ip string) {
-	now := time.Now()
-	m.mu.Lock()
-	for k, t := range m.listeners {
-		if now.Sub(t) > listenerTTL {
-			delete(m.listeners, k)
-		}
-	}
-	m.listeners[ip] = now
-	if len(m.listeners) > m.peak {
-		m.peak = len(m.listeners)
-	}
-	m.mu.Unlock()
-}
-
-// noteSent adds delivered HLS bytes to the mount counter.
-func (m *Mount) noteSent(n int64) {
-	if n <= 0 {
-		return
-	}
-	m.mu.Lock()
-	m.bytesSent += n
-	m.mu.Unlock()
-}
-
-func (m *Mount) cleanupListeners(now time.Time) {
-	m.mu.Lock()
+func (m *Mount) pruneListenersLocked(now time.Time) {
 	for ip, t := range m.listeners {
 		if now.Sub(t) > listenerTTL {
 			delete(m.listeners, ip)
 		}
 	}
-	m.mu.Unlock()
+	m.lastPrune = now
+}
+
+// touch marks one listener IP as active. Stale entries are removed at most
+// every listenerPruneEvery, so the cost stays constant however many
+// listeners there are.
+func (m *Mount) touch(ip string) {
+	now := time.Now()
+	m.lm.Lock()
+	if now.Sub(m.lastPrune) >= listenerPruneEvery {
+		m.pruneListenersLocked(now)
+	}
+	m.listeners[ip] = now
+	if len(m.listeners) > m.peak {
+		m.peak = len(m.listeners)
+	}
+	m.lm.Unlock()
+}
+
+// noteSent adds delivered HLS bytes to the mount counter.
+func (m *Mount) noteSent(n int64) {
+	if n > 0 {
+		m.bytesSent.Add(n)
+	}
+}
+
+func (m *Mount) cleanupListeners(now time.Time) {
+	m.lm.Lock()
+	m.pruneListenersLocked(now)
+	m.lm.Unlock()
 }
 
 // MountSnapshot is a copy of the mount state for the admin API.
@@ -420,13 +459,14 @@ type MountSnapshot struct {
 }
 
 func (m *Mount) snapshot(now time.Time) MountSnapshot {
+	m.lm.Lock()
+	m.pruneListenersLocked(now)
+	listeners := len(m.listeners)
+	peak := m.peak
+	m.lm.Unlock()
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for ip, t := range m.listeners {
-		if now.Sub(t) > listenerTTL {
-			delete(m.listeners, ip)
-		}
-	}
 	return MountSnapshot{
 		Path:         m.cfg.Path,
 		Name:         m.cfg.Name,
@@ -444,9 +484,9 @@ func (m *Mount) snapshot(now time.Time) MountSnapshot {
 		StationGenre: m.stationGenre,
 		StationURL:   m.stationURL,
 		Title:        m.title,
-		Listeners:    len(m.listeners),
-		ListenerPeak: m.peak,
-		BytesSent:    m.bytesSent,
+		Listeners:    listeners,
+		ListenerPeak: peak,
+		BytesSent:    m.bytesSent.Load(),
 		Segments:     len(m.segments),
 		SegDuration:  m.segDuration,
 		PlaylistSize: m.playlistSize,
