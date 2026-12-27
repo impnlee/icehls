@@ -87,7 +87,10 @@ function renderMounts(mounts) {
       stats.appendChild(st);
     };
     if (m.active) {
-      addStat('Codec', (m.codec || '?') + (m.profile ? ' ' + m.profile : '') + (m.bitrate_kbps ? ' ' + m.bitrate_kbps + 'k' : ''));
+      const codecName = m.profile && m.profile.indexOf('HE') === 0
+        ? m.profile
+        : (m.codec || '?') + (m.profile ? ' ' + m.profile : '');
+      addStat('Codec', codecName + (m.bitrate_kbps ? ' ' + m.bitrate_kbps + 'k' : ''));
       addStat('Listeners', String(m.listeners));
       addStat('Uptime', fmtUptime(m.uptime_sec));
     } else {
