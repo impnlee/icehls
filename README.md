@@ -11,6 +11,9 @@ It does not transcode, so the CPU load stays low even with many listeners.
   on a separate source port. Works with BUTT, ffmpeg, liquidsoap and others.
 - HLS output (MPEG-TS, 188-byte packets) per mount point. Segments are shared
   in memory, so each listener costs almost no CPU.
+- Icecast-style raw audio relay at `/stream`: the original MP3 or ADTS AAC
+  frames, for old players and `<audio>` tags. ICY metadata (`Icy-MetaData: 1`)
+  carries the song title.
 - No transcoding and no ffmpeg. MP3 and ADTS AAC frames are passed through.
 - AAC profile detection: Main, LC, SSR and LTP from the ADTS header, and
   HE-AAC (SBR) from the audio frames.
@@ -115,9 +118,12 @@ Station name and description come from the source headers `icy-name`,
 
 ## Listen
 
-- HLS playlist: `http://SERVER:8080/stream`. It returns the playlist directly.
-  `http://SERVER:8080/stream/index.m3u8` and
-  `http://SERVER:8080/hls/stream/index.m3u8` also work. Use the web port
+- Raw Icecast audio stream: `http://SERVER:8080/stream`. It sends the MP3 or
+  ADTS AAC frames directly, like Icecast. Use it in `<audio>` tags and old
+  Icecast players. Send `Icy-MetaData: 1` to get ICY metadata blocks with
+  `StreamTitle` every 16000 audio bytes (`icy-metaint: 16000`).
+- HLS playlist: `http://SERVER:8080/stream/index.m3u8` and
+  `http://SERVER:8080/hls/stream/index.m3u8`. Use the web port
   (`listen`), not the source port.
 - Public stream API: `http://SERVER:8080/api/streams`
 - Icecast status JSON: `http://SERVER:8080/status-json.xsl`
@@ -152,8 +158,9 @@ curl -s http://SERVER:8080/status-json.xsl
 ```
 
 The format matches Icecast 2: `icestats.source.title` holds the current song
-title. With one live stream, `source` is an object; with two or more, it is an
-array. Add `?mount=/stream` to select one mount. `/status.xsl` shows the same
+title, and `mount` and `listenurl` identify the mount. With one live stream,
+`source` is an object; with two or more, it is an array. Add `?mount=/stream`
+to select one mount. `/status.xsl` shows the same
 data and short code examples. The JSON also has server totals: `listeners`,
 `listener_peak`, `sources`, `streams`, and per-source `listener_peak` and
 `total_bytes_sent`.
@@ -168,6 +175,8 @@ curl -u source:PASSWORD \
 `admin` and the mount's source password are both accepted. `artist` and
 `title` can be sent as separate fields, or `icy-title` instead of `song`. An
 empty `song=` clears the title. The title resets when a new source connects.
+The new title is also sent as ICY `StreamTitle` on the raw audio stream at the
+next metadata block, and it shows in `/status-json.xsl` and `/api/streams`.
 
 ## Configuration
 
@@ -215,8 +224,8 @@ The GitHub Actions workflow in `.github/workflows/release.yml` runs when you
 push a version tag:
 
 ```sh
-git tag v1.2.0
-git push origin v1.2.0
+git tag v1.3.0
+git push origin v1.3.0
 ```
 
 It builds and attaches one zip per target plus `checksums.txt`:
