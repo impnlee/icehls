@@ -156,6 +156,7 @@ var statusPageTmpl = template.Must(template.New("status").Parse(`<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="15">
 <title>impnlee IceHLS Streaming Server — Status</title>
+<link rel="icon" type="image/x-icon" href="https://impnlee.com/assets/favicon.ico">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@700&display=swap" rel="stylesheet">
