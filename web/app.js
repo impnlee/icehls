@@ -290,7 +290,7 @@ function loadHlsLib() {
 }
 
 function attachHls(HlsLib, url) {
-  const hls = new HlsLib({ liveSyncDurationCount: 3 });
+  const hls = new HlsLib({ liveSyncDurationCount: 2 });
   player.hls = hls;
   hls.on(HlsLib.Events.MANIFEST_PARSED, () => {
     audioEl.play().catch(() => {});
@@ -379,7 +379,7 @@ function fillForm(cfg) {
   form.source_listen.value = cfg.source_listen || '';
   form.source_password.value = cfg.source_password || '';
   form.admin_password.value = cfg.admin_password || '';
-  form.segment_duration.value = cfg.hls ? cfg.hls.segment_duration : 4;
+  form.segment_duration.value = cfg.hls ? cfg.hls.segment_duration : 2;
   form.playlist_size.value = cfg.hls ? cfg.hls.playlist_size : 6;
   form.update_check.checked = cfg.update_check !== false;
   form.auto_update.checked = !!cfg.auto_update;

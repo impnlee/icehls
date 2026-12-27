@@ -130,6 +130,13 @@ HLS listeners can use any player that supports HLS (Safari, hls.js, VLC, TiviMat
 ...). The server sends `Access-Control-Allow-Origin: *` for HLS and status
 endpoints.
 
+Latency: the server publishes a segment as soon as it is full, so the delay
+comes from the segment length and the player buffer. Most players start two
+to three segments behind the live edge. With the default 2 s segments that is
+about 4 to 6 s, plus network and decode time. Set `hls.segment_duration` to 1
+for lower latency, or keep 2 to 4 for fewer requests and smoother playback on
+slow links. The admin preview player starts two segments behind the edge.
+
 The status page starts with Icecast-style server statistics: server ID and
 name, start time, uptime, host, admin, live/total streams, listeners now,
 listener peak, average bandwidth, data sent to listeners, and HLS request
@@ -180,7 +187,7 @@ empty `song=` clears the title. The title resets when a new source connects.
     }
   ],
   "hls": {
-    "segment_duration": 4,
+    "segment_duration": 2,
     "playlist_size": 6
   },
   "update_check": true,
@@ -191,7 +198,8 @@ empty `song=` clears the title. The title resets when a new source connects.
 - `listen`: web admin, HLS and status port. Applies live on save.
 - `source_listen`: Icecast source push port. Applies live on save.
 - `mounts[].password`: optional per-mount source password.
-- `hls.segment_duration`: 2 to 15 seconds. Shorter means lower delay.
+- `hls.segment_duration`: 1 to 15 seconds. Default 2. Shorter means lower
+  latency to listeners, and more requests.
 - `hls.playlist_size`: 3 to 30 segments in the playlist.
 - `update_check`: ask GitHub for the latest release when the server starts and
   every 6 hours. Default `true`.
