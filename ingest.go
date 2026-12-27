@@ -290,6 +290,9 @@ func (s *Server) handleSource(conn net.Conn, br *bufio.Reader) {
 	tmp := make([]byte, 16*1024)
 	started := time.Now()
 	for {
+		// Drop a dead encoder that stops sending. Sources send audio
+		// continuously, so a 30 s read stall means the link is gone.
+		_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 		n, rerr := body.Read(tmp)
 		if n > 0 {
 			buf = append(buf, tmp[:n]...)
