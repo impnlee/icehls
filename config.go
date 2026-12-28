@@ -33,8 +33,9 @@ type Config struct {
 	AdminPassword  string        `json:"admin_password"`
 	Mounts         []MountConfig `json:"mounts"`
 	HLS            HLSConfig     `json:"hls"`
-	UpdateCheck    bool          `json:"update_check"` // check GitHub for new versions
-	AutoUpdate     bool          `json:"auto_update"`  // install new versions and restart
+	TrustedProxies []string      `json:"trusted_proxies,omitempty"` // IPs or CIDRs allowed to set forwarding headers
+	UpdateCheck    bool          `json:"update_check"`              // check GitHub for new versions
+	AutoUpdate     bool          `json:"auto_update"`               // install new versions and restart
 }
 
 func DefaultConfig() *Config {
@@ -46,7 +47,7 @@ func DefaultConfig() *Config {
 		Mounts: []MountConfig{
 			{Path: "/stream", Name: "Main stream"},
 		},
-		HLS:         HLSConfig{SegmentDuration: 2, PlaylistSize: 6},
+		HLS:         HLSConfig{SegmentDuration: 2, PlaylistSize: 10},
 		UpdateCheck: true,
 	}
 }
@@ -63,10 +64,26 @@ func (c *Config) Normalize() {
 		c.HLS.SegmentDuration = 2
 	}
 	if c.HLS.PlaylistSize == 0 {
-		c.HLS.PlaylistSize = 6
+		c.HLS.PlaylistSize = 10
 	}
 	if c.Mounts == nil {
 		c.Mounts = []MountConfig{}
+	}
+	if len(c.TrustedProxies) > 0 {
+		clean := make([]string, 0, len(c.TrustedProxies))
+		seen := map[string]bool{}
+		for _, raw := range c.TrustedProxies {
+			s := strings.TrimSpace(raw)
+			if s == "" || seen[s] {
+				continue
+			}
+			seen[s] = true
+			clean = append(clean, s)
+		}
+		c.TrustedProxies = clean
+		if len(clean) == 0 {
+			c.TrustedProxies = nil
+		}
 	}
 	for i := range c.Mounts {
 		p := strings.TrimSpace(c.Mounts[i].Path)
@@ -119,6 +136,11 @@ func (c *Config) Validate() error {
 	}
 	if c.HLS.PlaylistSize < 3 || c.HLS.PlaylistSize > 30 {
 		return errors.New("hls.playlist_size must be between 3 and 30")
+	}
+	for i, raw := range c.TrustedProxies {
+		if _, err := parseProxyPrefix(raw); err != nil {
+			return fmt.Errorf("trusted_proxies[%d] %q is not a valid IP address or CIDR range", i, raw)
+		}
 	}
 	seen := map[string]bool{}
 	for i, m := range c.Mounts {
@@ -196,5 +218,6 @@ func SaveConfig(path string, cfg *Config) error {
 func (c *Config) Clone() *Config {
 	cp := *c
 	cp.Mounts = append([]MountConfig(nil), c.Mounts...)
+	cp.TrustedProxies = append([]string(nil), c.TrustedProxies...)
 	return &cp
 }
