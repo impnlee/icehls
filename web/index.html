@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=1.8.0">
 </head>
 <body>
 <header>
@@ -25,40 +25,47 @@
 <main>
   <div id="banner" class="banner hidden"></div>
 
-  <section id="updateBar" class="update hidden">
-    <div class="update-text">
-      <b id="updateTitle">Updates</b>
-      <span id="updateDetail" class="hint"></span>
-    </div>
-    <div class="update-actions">
-      <button id="updateCheck" class="ghost" type="button">Check for updates</button>
-      <button id="updateInstall" class="primary small hidden" type="button">Update now</button>
-    </div>
-  </section>
+  <nav class="tabs" aria-label="Admin sections">
+    <a href="#streams" id="tab-streams" data-tab="streams" aria-current="page">Streams</a>
+    <a href="#configuration" id="tab-configuration" data-tab="configuration">Configuration</a>
+    <a href="#trusted-proxies" id="tab-trusted-proxies" data-tab="trusted-proxies">Trusted proxies</a>
+  </nav>
 
-  <section id="playerBar" class="player hidden">
-    <div class="player-info">
-      <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
-      <div class="player-text">
-        <b id="playerTitle">Preview</b>
-        <span id="playerMount" class="hint"></span>
+  <div id="panel-streams" class="tab-panel" data-panel="streams" role="region" aria-labelledby="tab-streams">
+    <section id="updateBar" class="update hidden">
+      <div class="update-text">
+        <b id="updateTitle">Updates</b>
+        <span id="updateDetail" class="hint"></span>
       </div>
-    </div>
-    <audio id="player" controls preload="none"></audio>
-    <button id="playerClose" class="ghost" type="button">Close</button>
-  </section>
+      <div class="update-actions">
+        <button id="updateCheck" class="ghost" type="button">Check for updates</button>
+        <button id="updateInstall" class="primary small hidden" type="button">Update now</button>
+      </div>
+    </section>
 
-  <section>
-    <div class="sec-head">
-      <h2>Streams</h2>
-      <button id="refresh" class="ghost" type="button">Refresh now</button>
-    </div>
-    <div id="mounts" class="grid"></div>
-  </section>
+    <section id="playerBar" class="player hidden">
+      <div class="player-info">
+        <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
+        <div class="player-text">
+          <b id="playerTitle">Preview</b>
+          <span id="playerMount" class="hint"></span>
+        </div>
+      </div>
+      <audio id="player" controls preload="none"></audio>
+      <button id="playerClose" class="ghost" type="button">Close</button>
+    </section>
 
-  <section>
-    <h2>Configuration</h2>
-    <form id="cfg" autocomplete="off">
+    <section>
+      <div class="sec-head">
+        <h2>Streams</h2>
+        <button id="refresh" class="ghost" type="button">Refresh now</button>
+      </div>
+      <div id="mounts" class="grid"></div>
+    </section>
+  </div>
+
+  <form id="cfg" autocomplete="off">
+    <div id="panel-configuration" class="tab-panel hidden" data-panel="configuration" role="region" aria-labelledby="tab-configuration">
       <fieldset>
         <legend>Server</legend>
         <div class="form-grid">
@@ -77,10 +84,6 @@
           <label>Admin password
             <input name="admin_password" type="text" required>
             <span class="hint">Login for this page (user name: <code>admin</code>).</span>
-          </label>
-          <label>Trusted proxies (optional)
-            <input name="trusted_proxies" type="text" placeholder="127.0.0.1, 10.0.0.0/8">
-            <span class="hint">IP addresses or CIDR ranges, separated by commas. Cloudflare ranges are always trusted. Other requests cannot set listener IP or country with headers.</span>
           </label>
         </div>
       </fieldset>
@@ -113,14 +116,32 @@
         </div>
         <span class="hint">An update replaces the IceHLS program file and restarts the server. The config file is kept. If you use Docker, update the image instead and turn these options off.</span>
       </fieldset>
+      <p class="hint">Listener IP and country headers are set in the <a href="#trusted-proxies" data-tab-link="trusted-proxies">Trusted proxies</a> tab.</p>
+    </div>
 
-      <div class="actions">
-        <button type="submit" class="primary">Save configuration</button>
-        <span id="saveMsg" class="save-msg"></span>
-      </div>
-    </form>
-  </section>
+    <div id="panel-trusted-proxies" class="tab-panel hidden" data-panel="trusted-proxies" role="region" aria-labelledby="tab-trusted-proxies">
+      <fieldset>
+        <legend>Trusted proxies</legend>
+        <label class="proxy-field">Extra trusted proxy addresses (optional)
+          <input name="trusted_proxies" type="text" placeholder="192.168.1.10, 10.0.0.0/8">
+          <span class="hint">IP addresses or CIDR ranges, separated by commas. Use this when the tunnel or proxy connects from an address that is not already trusted.</span>
+        </label>
+        <div class="proxy-notes">
+          <p><b>Cloudflare Tunnel on this server PC:</b> leave this empty. Loopback (<code>127.0.0.0/8</code> and <code>::1</code>) is always trusted.</p>
+          <p><b>Cloudflare Tunnel on another PC or in Docker:</b> add the address it uses to reach this server, for example <code>192.168.1.10</code>.</p>
+          <p><b>Cloudflare edge ranges:</b> always trusted. No entry is needed for a normal Cloudflare setup.</p>
+          <p class="hint">Trusted proxies may set these headers: <code>CF-Connecting-IP</code>, <code>X-Real-IP</code>, <code>X-Forwarded-For</code> and <code>CF-IPCountry</code>. Programs on this server PC can also set them. Remote direct clients cannot.</p>
+        </div>
+      </fieldset>
+    </div>
+
+    <div id="saveBar" class="actions hidden">
+      <button type="submit" class="primary">Save configuration</button>
+      <span id="saveMsg" class="save-msg"></span>
+    </div>
+  </form>
 </main>
+<div id="listenersBackdrop" class="listeners-backdrop hidden"></div>
 <dialog id="listenersDialog" class="listeners-dialog" aria-labelledby="listenersTitle" aria-describedby="listenersSub" aria-modal="true">
   <div class="dialog-head">
     <div>
@@ -131,7 +152,7 @@
   </div>
   <div id="listenersBody"></div>
 </dialog>
-<script src="hls.min.js"></script>
-<script src="app.js"></script>
+<script src="hls.min.js?v=1.8.0"></script>
+<script src="app.js?v=1.8.0"></script>
 </body>
 </html>
