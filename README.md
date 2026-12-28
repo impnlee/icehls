@@ -21,12 +21,20 @@ It does not transcode, so the CPU load stays low even with many listeners.
 - AAC profile detection: Main, LC, SSR and LTP from the ADTS header, and
   HE-AAC (SBR) from the audio frames.
 - Icecast-compatible metadata: `icy-name` and other station headers from the
-  source, song titles via `/admin/metadata` or `/admin.cgi`, on the web port or
+  source, song titles via `/admin/metadata` or `/admin/cgi`, on the web port or
   the source port.
 - Icecast-compatible status endpoints: `/status-json.xsl`, `/status.xsl` and
   `/status`, with CORS headers for cross-domain pages.
+- Current listener details on the admin page and status page: IP address,
+  country, user agent, listening time, and HLS or raw source. Click the
+  Listeners number on a live mount card to open the admin popup. The public
+  status page masks the last part of each IP address.
+- Trusted proxy headers: client IP and country come from Cloudflare (its ranges
+  are built in) or configured `trusted_proxies`. Direct clients cannot set
+  their listener IP or country with headers.
 - Simple JSON API: `/api/streams` (public) and `/api/status`.
-- Web admin page with live status and an audio preview player.
+- Web admin page with live status, an audio preview player, and a listener
+  details overlay.
 - Live configuration: web port and source port change when you save, with no
   restart. A busy port is refused and nothing is saved.
 - Automatic version check against GitHub releases, with one-click self-update
@@ -161,15 +169,34 @@ listener peak, average bandwidth, data sent to listeners, and HLS request
 counts. Each live mount shows listeners, listener peak, now playing, bitrate,
 format and uptime.
 
+The admin page and the public status page also show current listeners: IP
+address, country, user agent, listening time, and whether they use HLS or the
+raw stream. The public status page masks the last part of each IP address;
+the admin page shows the full address. The client IP comes from
+`CF-Connecting-IP`, `X-Real-IP`, or the first untrusted `X-Forwarded-For`
+address. Country comes from `CF-IPCountry`.
+
+These headers are trusted only when the request comes directly from Cloudflare
+or from an address or CIDR range in `trusted_proxies`. Cloudflare's IP ranges
+are built in, so a normal Cloudflare setup needs no extra setting. For another
+TLS proxy, add its address in the admin page (or `trusted_proxies` in
+`icehls.json`), for example `["127.0.0.1"]` for a local proxy. Requests from
+other addresses use the direct connection IP and have no country, so clients
+cannot fake their IP or country with headers.
+
 Bitrate: status JSON, the raw stream `icy-br` and `ice-audio-info` headers,
 the status page and the admin page show a 3-second average. Encoder VBR
 frames often change size from frame to frame; the audio frames are still
 passed through unchanged, with no transcoding or pitch change.
 
 HLS buffering: the playlist window is `hls.playlist_size` ×
-`hls.segment_duration`. With the default 6 × 2 s, players can buffer up to
-about 12 s. Raise `playlist_size` (for example to 8 or 10) if HLS mobile
-players need more history or a larger buffer.
+`hls.segment_duration`. The default is 10 × 2 s, about 20 s. This gives
+mobile HLS players more history to buffer and recover from a short network
+stall. Standard players still start near the live edge, so the larger window
+adds no startup delay. Each extra segment stays in memory on the server; at a
+96 to 130 kbps audio stream, one 2 s segment is about 25 to 34 KB. Existing
+config files keep their saved `playlist_size`; set it to 10 in the admin page
+or in `icehls.json` to use the new default.
 
 ## Song titles (metadata)
 
@@ -231,7 +258,7 @@ is dropped and does not keep listeners waiting.
   ],
   "hls": {
     "segment_duration": 2,
-    "playlist_size": 6
+    "playlist_size": 10
   },
   "update_check": true,
   "auto_update": false
@@ -243,9 +270,13 @@ is dropped and does not keep listeners waiting.
 - `mounts[].password`: optional per-mount source password.
 - `hls.segment_duration`: 1 to 15 seconds. Default 2. Shorter means lower
   latency to listeners, and more requests.
-- `hls.playlist_size`: 3 to 30 segments in the playlist.
+- `hls.playlist_size`: 3 to 30 segments in the playlist. Default 10 (about
+  20 s with 2 s segments).
 - `update_check`: ask GitHub for the latest release when the server starts and
   every 6 hours. Default `true`.
+- `trusted_proxies`: optional list of proxy IP addresses or CIDR ranges, for
+  example `["127.0.0.1"]` for a local reverse proxy. Cloudflare ranges are
+  always trusted.
 - `auto_update`: install a newer release, replace the program file and
   restart the server without a click. Default `false`.
 
@@ -258,8 +289,8 @@ The GitHub Actions workflow in `.github/workflows/release.yml` runs when you
 push a version tag:
 
 ```sh
-git tag v1.6.0
-git push origin v1.6.0
+git tag v1.7.0
+git push origin v1.7.0
 ```
 
 It builds and attaches one zip per target plus `checksums.txt`:
