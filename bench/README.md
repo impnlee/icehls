@@ -95,3 +95,34 @@ Two runs each. Average CPU goes from 15.30 s to 8.84 s, about 42% less.
   network use.
 - The test audio and the push rate are small. A real stream with many more
   listeners will use more CPU for the same per-listener cost.
+
+## v1.7.0 comparison
+
+Measured on the same 2-core VM, MP3 128 kbps, 4 s segments, playlist of 6,
+60 s window, 0 errors. "Before" is the uncommitted v1.6.0 tree just before the
+v1.7.0 hot-path changes. Three runs each; the server is pinned to CPU 0.
+
+### Playlist-heavy load: 300 listeners, poll 100 ms, no jitter
+
+| Build | CPU runs (s) | Median CPU (s) | CPU % of one core | RSS avg (MB) | Errors |
+| --- | --- | --- | --- | --- | --- |
+| before | 5.07, 7.26, 5.51 | 5.51 | 8.4 to 12.1 | 22.1 to 22.3 | 0 |
+| v1.7.0 | 4.90, 5.24, 5.92 | 5.24 | 8.2 to 9.9 | 22.1 to 22.2 | 0 |
+
+HLS request counts were the same (about 177,000 playlists and 4,500 segments
+per run). Host CPU timing was noisy, so the median is the better comparison.
+Median CPU time is about 5% lower; memory is unchanged. The v1.7.0 hot path
+removes a lock on mount lookup, checks trusted proxies once per request, uses
+IPv4/IPv6 proxy lists, avoids a joined string for the listener key, and skips
+text cleanup for plain ASCII user agents.
+
+### Raw relay: 150 listeners, 60 s
+
+| Build | CPU (s) | CPU % of one core | RSS (MB) | Errors | ICY blocks |
+| --- | --- | --- | --- | --- | --- |
+| before | 1.14 | 1.9 | 20.66 | 0 | 7,777 |
+| v1.7.0 | 1.16 | 1.9 | 20.60 | 0 | 8,096 |
+
+Raw relay CPU and memory are unchanged within noise. The VBR AAC raw smoke
+check still starts with a 32 KB burst at 0.0 s, reports 102 to 103 kbps, sends
+the song title in ICY metadata, and decodes with FFmpeg without errors.

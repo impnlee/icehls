@@ -294,8 +294,9 @@ func (s *Server) handleRawStream(w http.ResponseWriter, r *http.Request, m *Moun
 		flusher.Flush()
 	}
 
-	ip := clientIP(r)
-	m.touch(ip)
+	ident := s.listenerIdentityFromRequest(r)
+	m.addRaw(ident)
+	defer m.removeRaw(ident.key)
 	lastTouch := time.Now()
 
 	metaInt := 0
@@ -399,7 +400,7 @@ func (s *Server) handleRawStream(w http.ResponseWriter, r *http.Request, m *Moun
 				needFlush = false
 			}
 			if now.Sub(lastTouch) >= time.Second {
-				m.touch(ip)
+				m.touchRaw(ident.key)
 				lastTouch = now
 			}
 		}
