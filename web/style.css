@@ -84,6 +84,27 @@ header {
 .dot.on { background: var(--live); box-shadow: 0 0 0 4px rgba(70, 209, 138, 0.18); }
 
 main { max-width: 1080px; margin: 0 auto; padding: 24px 20px 60px; }
+body.modal-open { overflow: hidden; }
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 20px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+.tabs a {
+  color: var(--muted);
+  text-decoration: none;
+  padding: 9px 14px;
+  border-bottom: 2px solid transparent;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tabs a:hover { color: var(--text); }
+.tabs a[aria-current="page"] { color: var(--accent); border-bottom-color: var(--accent); }
+.tabs a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px 6px 0 0; }
 
 section { margin-bottom: 30px; }
 h2 { font-size: 16px; letter-spacing: 0.6px; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; }
@@ -163,6 +184,8 @@ dialog.listeners-dialog {
   overflow-y: auto;
 }
 dialog.listeners-dialog::backdrop { background: rgba(5, 7, 11, 0.72); }
+dialog.listeners-dialog.fallback { display: block; position: fixed; inset: 0; z-index: 1000; }
+.listeners-backdrop { position: fixed; inset: 0; z-index: 999; background: rgba(5, 7, 11, 0.72); }
 .dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .dialog-head > div { min-width: 0; }
 .dialog-head button { flex: none; }
@@ -298,8 +321,14 @@ input {
   padding: 8px 10px;
 }
 input:focus { outline: none; border-color: var(--accent); }
-.form-grid input, .mount-row input { width: 100%; min-width: 0; }
-.form-grid > *, .mount-row > * { min-width: 0; }
+.form-grid input, .mount-row input, .proxy-field input { width: 100%; min-width: 0; }
+.form-grid > *, .mount-row > *, .proxy-field > * { min-width: 0; }
+.proxy-field { max-width: 620px; }
+.proxy-notes { display: grid; gap: 8px; margin-top: 16px; color: #c4cad6; font-size: 13px; }
+.proxy-notes p { margin: 0; }
+.proxy-notes code { background: #10131a; border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; font-size: 12px; }
+#panel-configuration > .hint { margin: 0; }
+#panel-configuration > .hint a { color: var(--accent); }
 .hint { color: var(--muted); font-size: 12px; }
 .hint code { color: #cfd5e2; }
 
@@ -315,6 +344,7 @@ input:focus { outline: none; border-color: var(--accent); }
 #addMount { margin-top: 8px; }
 
 .actions { display: flex; align-items: center; gap: 14px; }
+.actions.hidden { display: none; }
 .save-msg { font-size: 13px; color: var(--muted); }
 .save-msg.ok { color: var(--live); }
 .save-msg.err { color: var(--danger); }
