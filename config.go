@@ -33,7 +33,7 @@ type Config struct {
 	AdminPassword  string        `json:"admin_password"`
 	Mounts         []MountConfig `json:"mounts"`
 	HLS            HLSConfig     `json:"hls"`
-	TrustedProxies []string      `json:"trusted_proxies,omitempty"` // IPs or CIDRs allowed to set forwarding headers
+	TrustedProxies []string      `json:"trusted_proxies,omitempty"` // extra IPs or CIDRs to trust; Cloudflare and loopback are built in
 	UpdateCheck    bool          `json:"update_check"`              // check GitHub for new versions
 	AutoUpdate     bool          `json:"auto_update"`               // install new versions and restart
 }
