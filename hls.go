@@ -105,7 +105,7 @@ type Mount struct {
 	// Listener state has its own lock so that frequent HLS requests do not
 	// wait for segment muxing (and the other way around).
 	lm        sync.Mutex
-	listeners map[string]time.Time
+	listeners map[listenerKey]*listenerRecord
 	peak      int
 	lastPrune time.Time
 
@@ -137,7 +137,7 @@ func newMount(cfg MountConfig, h HLSConfig) *Mount {
 		cfg:          cfg,
 		segDuration:  d,
 		playlistSize: n,
-		listeners:    map[string]time.Time{},
+		listeners:    map[listenerKey]*listenerRecord{},
 		notify:       make(chan struct{}),
 	}
 	m.title.Store("")
@@ -244,6 +244,31 @@ func (m *Mount) SetTitle(title string) {
 
 // truncateText removes control characters, collapses spaces and limits length.
 func truncateText(s string, max int) string {
+	// Most user agents and titles are plain ASCII with single spaces. Return
+	// them unchanged without allocating a cleaned copy.
+	if len(s) <= max {
+		plain := true
+		prevSpace := true
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if c < 0x20 || c > 0x7e {
+				plain = false
+				break
+			}
+			if c == ' ' {
+				if prevSpace {
+					plain = false
+					break
+				}
+				prevSpace = true
+			} else {
+				prevSpace = false
+			}
+		}
+		if plain && !prevSpace {
+			return s
+		}
+	}
 	s = strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\r' || r == '\t' {
 			return ' '
@@ -478,36 +503,6 @@ func (m *Mount) segment(name string) (*Segment, bool) {
 	return nil, false
 }
 
-func (m *Mount) pruneListenersLocked(now time.Time) {
-	for ip, t := range m.listeners {
-		if now.Sub(t) > listenerTTL {
-			delete(m.listeners, ip)
-		}
-	}
-	m.lastPrune = now
-}
-
-// touch marks one listener IP as active. Stale entries are removed at most
-// every listenerPruneEvery, so the cost stays constant however many
-// listeners there are. A client seen within listenerTouchEvery is not
-// written again, so a burst of requests costs one map write.
-func (m *Mount) touch(ip string) {
-	now := time.Now()
-	m.lm.Lock()
-	if now.Sub(m.lastPrune) >= listenerPruneEvery {
-		m.pruneListenersLocked(now)
-	}
-	if t, ok := m.listeners[ip]; ok && now.Sub(t) < listenerTouchEvery {
-		m.lm.Unlock()
-		return
-	}
-	m.listeners[ip] = now
-	if len(m.listeners) > m.peak {
-		m.peak = len(m.listeners)
-	}
-	m.lm.Unlock()
-}
-
 // noteSent adds delivered listener bytes (HLS or raw) to the mount counter.
 func (m *Mount) noteSent(n int64) {
 	if n > 0 {
@@ -515,67 +510,77 @@ func (m *Mount) noteSent(n int64) {
 	}
 }
 
-func (m *Mount) cleanupListeners(now time.Time) {
-	m.lm.Lock()
-	m.pruneListenersLocked(now)
-	m.lm.Unlock()
-}
-
 // MountSnapshot is a copy of the mount state for the admin API.
 type MountSnapshot struct {
-	Path         string
-	Name         string
-	Description  string
-	Active       bool
-	Codec        string
-	Profile      string
-	Bitrate      int
-	SampleRate   int
-	Channels     int
-	Source       string
-	StartedAt    time.Time
-	StationName  string
-	StationDesc  string
-	StationGenre string
-	StationURL   string
-	Title        string
-	Listeners    int
-	ListenerPeak int
-	BytesSent    int64
-	Segments     int
+	Path            string
+	Name            string
+	Description     string
+	Active          bool
+	Codec           string
+	Profile         string
+	Bitrate         int
+	SampleRate      int
+	Channels        int
+	Source          string
+	StartedAt       time.Time
+	StationName     string
+	StationDesc     string
+	StationGenre    string
+	StationURL      string
+	Title           string
+	Listeners       int
+	ListenerPeak    int
+	ListenerDetails []ListenerSnapshot
+	BytesSent       int64
+	Segments        int
 }
 
 func (m *Mount) snapshot(now time.Time) MountSnapshot {
+	return m.snapshotMode(now, false)
+}
+
+// snapshotWithListeners also builds and sorts the listener list. Use it only
+// for the admin API and the status page, not for frequent status requests.
+func (m *Mount) snapshotWithListeners(now time.Time) MountSnapshot {
+	return m.snapshotMode(now, true)
+}
+
+func (m *Mount) snapshotMode(now time.Time, withListeners bool) MountSnapshot {
 	m.lm.Lock()
 	if now.Sub(m.lastPrune) >= listenerPruneEvery {
 		m.pruneListenersLocked(now)
 	}
 	listeners := len(m.listeners)
 	peak := m.peak
+	var details []ListenerSnapshot
+	if withListeners {
+		details = m.listenerDetailsLocked(now)
+	}
 	m.lm.Unlock()
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return MountSnapshot{
-		Path:         m.cfg.Path,
-		Name:         m.cfg.Name,
-		Description:  m.cfg.Description,
-		Active:       m.active,
-		Codec:        strings.ToUpper(m.codec),
-		Profile:      m.profile,
-		Bitrate:      m.bitrate,
-		SampleRate:   m.sampleRate,
-		Channels:     m.channels,
-		Source:       m.source,
-		StartedAt:    m.startedAt,
-		StationName:  m.stationName,
-		StationDesc:  m.stationDesc,
-		StationGenre: m.stationGenre,
-		StationURL:   m.stationURL,
-		Title:        m.currentTitle(),
-		Listeners:    listeners,
-		ListenerPeak: peak,
-		BytesSent:    m.bytesSent.Load(),
-		Segments:     len(m.segments),
+		Path:            m.cfg.Path,
+		Name:            m.cfg.Name,
+		Description:     m.cfg.Description,
+		Active:          m.active,
+		Codec:           strings.ToUpper(m.codec),
+		Profile:         m.profile,
+		Bitrate:         m.bitrate,
+		SampleRate:      m.sampleRate,
+		Channels:        m.channels,
+		Source:          m.source,
+		StartedAt:       m.startedAt,
+		StationName:     m.stationName,
+		StationDesc:     m.stationDesc,
+		StationGenre:    m.stationGenre,
+		StationURL:      m.stationURL,
+		Title:           m.currentTitle(),
+		Listeners:       listeners,
+		ListenerPeak:    peak,
+		ListenerDetails: details,
+		BytesSent:       m.bytesSent.Load(),
+		Segments:        len(m.segments),
 	}
 }
