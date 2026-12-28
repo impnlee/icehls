@@ -31,13 +31,23 @@ type iceSource struct {
 }
 
 // mountSnapshots returns the state of every configured mount, in config order.
+// It does not build the listener detail list.
 func (s *Server) mountSnapshots(now time.Time) []MountSnapshot {
+	return s.mountSnapshotsMode(now, false)
+}
+
+// mountSnapshotsWithListeners also builds listener details for the status page.
+func (s *Server) mountSnapshotsWithListeners(now time.Time) []MountSnapshot {
+	return s.mountSnapshotsMode(now, true)
+}
+
+func (s *Server) mountSnapshotsMode(now time.Time, withListeners bool) []MountSnapshot {
 	s.cfgMu.RLock()
 	defer s.cfgMu.RUnlock()
 	out := make([]MountSnapshot, 0, len(s.cfg.Mounts))
 	for _, mc := range s.cfg.Mounts {
 		if m := s.mounts[mc.Path]; m != nil {
-			out = append(out, m.snapshot(now))
+			out = append(out, m.snapshotMode(now, withListeners))
 		}
 	}
 	return out
@@ -152,6 +162,15 @@ type statusRow struct {
 	Uptime      string
 }
 
+type statusListenerRow struct {
+	Mount     string
+	IP        string
+	Country   string
+	UserAgent string
+	Duration  string
+	Via       string
+}
+
 type statusPageData struct {
 	ServerStart    string
 	ServerID       string
@@ -169,6 +188,8 @@ type statusPageData struct {
 	SegmentReqs    int64
 	Rows           []statusRow
 	HasRows        bool
+	ListenerRows   []statusListenerRow
+	HasListeners   bool
 
 	AdminURL    string
 	StatusURL   string
@@ -227,6 +248,8 @@ var statusPageTmpl = template.Must(template.New("status").Parse(`<!doctype html>
   .table-scroll table { min-width: 1020px; }
   .table-scroll th, .table-scroll td { white-space: nowrap; }
   .table-scroll td.title, .table-scroll td.desc { white-space: normal; min-width: 150px; }
+  .table-scroll table.listeners { min-width: 760px; }
+  .table-scroll table.listeners td.ua { white-space: normal; min-width: 220px; max-width: 420px; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -292,6 +315,28 @@ var statusPageTmpl = template.Must(template.New("status").Parse(`<!doctype html>
   <p>No streams are currently connected.</p>
   {{end}}
 
+  <h2>Current listeners</h2>
+  {{if .HasListeners}}
+  <div class="table-scroll">
+  <table class="listeners">
+    <tr><th>Mount</th><th>IP address</th><th>Country</th><th>User agent</th><th>Listening time</th><th>Via</th></tr>
+    {{range .ListenerRows}}
+    <tr>
+      <td><code>{{.Mount}}</code></td>
+      <td>{{.IP}}</td>
+      <td>{{if .Country}}{{.Country}}{{else}}&mdash;{{end}}</td>
+      <td class="ua">{{.UserAgent}}</td>
+      <td>{{.Duration}}</td>
+      <td>{{.Via}}</td>
+    </tr>
+    {{end}}
+  </table>
+  </div>
+  <p class="hint">IP addresses are masked on this public page. The admin page shows the full address.</p>
+  {{else}}
+  <p>No listeners are connected now.</p>
+  {{end}}
+
   <h2>How to get song titles</h2>
   <p>Websites and apps that read an Icecast server can use these addresses. They are public, need no password, and send CORS headers so a page on another domain can fetch them.</p>
   <table class="docs">
@@ -332,7 +377,7 @@ func (s *Server) handleStatusPage(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	base := requestScheme(r) + "://" + r.Host
 	host := requestHostName(r)
-	snaps := s.mountSnapshots(now)
+	snaps := s.mountSnapshotsWithListeners(now)
 	totalListeners, liveMounts := 0, 0
 	for _, snap := range snaps {
 		totalListeners += snap.Listeners
@@ -399,8 +444,19 @@ func (s *Server) handleStatusPage(w http.ResponseWriter, r *http.Request) {
 			row.Description = snap.StationDesc
 		}
 		data.Rows = append(data.Rows, row)
+		for _, l := range snap.ListenerDetails {
+			data.ListenerRows = append(data.ListenerRows, statusListenerRow{
+				Mount:     snap.Path,
+				IP:        maskIP(l.IP),
+				Country:   l.Country,
+				UserAgent: l.UserAgent,
+				Duration:  formatDuration(l.DurationSec),
+				Via:       l.Via,
+			})
+		}
 	}
 	data.HasRows = len(data.Rows) > 0
+	data.HasListeners = len(data.ListenerRows) > 0
 
 	data.JSSnippet = fmt.Sprintf(`// Put this on your site (xfmnaga.impnlee.com, impnlee.com, ...).
 const STATUS_URL = %q;
