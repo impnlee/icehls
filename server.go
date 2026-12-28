@@ -25,11 +25,12 @@ var webFS embed.FS
 
 // Server owns the HTTP (admin + HLS) and the source (Icecast push) listeners.
 type Server struct {
-	cfgMu   sync.RWMutex
-	cfg     *Config
-	cfgPath string
-	log     *log.Logger
-	mounts  map[string]*Mount
+	cfgMu    sync.RWMutex
+	cfg      *Config
+	cfgPath  string
+	log      *log.Logger
+	mounts   map[string]*Mount
+	mountIdx atomic.Pointer[mountIndex]
 
 	mux *http.ServeMux
 
@@ -50,6 +51,7 @@ type Server struct {
 	underService bool
 	svc          service.Service
 	restarting   atomic.Bool
+	trusted      atomic.Pointer[trustedProxySet]
 
 	// Server statistics since start.
 	bytesSent        atomic.Int64
@@ -60,6 +62,18 @@ type Server struct {
 	stopOnce sync.Once
 	stopCh   chan struct{}
 	wg       sync.WaitGroup
+}
+
+type mountIndex struct {
+	byPath map[string]*Mount
+}
+
+func (s *Server) refreshMountIndexLocked() {
+	idx := make(map[string]*Mount, len(s.mounts))
+	for path, m := range s.mounts {
+		idx[path] = m
+	}
+	s.mountIdx.Store(&mountIndex{byPath: idx})
 }
 
 func NewServer(cfg *Config, cfgPath string, l *log.Logger) *Server {
@@ -76,6 +90,8 @@ func NewServer(cfg *Config, cfgPath string, l *log.Logger) *Server {
 	for _, mc := range cfg.Mounts {
 		s.mounts[mc.Path] = newMount(mc, cfg.HLS)
 	}
+	s.setTrustedProxies(cfg.TrustedProxies)
+	s.refreshMountIndexLocked()
 	s.mux = http.NewServeMux()
 	s.routes(s.mux)
 	return s
@@ -398,17 +414,10 @@ func (s *Server) noteListenerPeak(n int) {
 }
 
 func (s *Server) mountByPath(path string) *Mount {
-	s.cfgMu.RLock()
-	defer s.cfgMu.RUnlock()
-	return s.mounts[path]
-}
-
-func clientIP(r *http.Request) string {
-	ip, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
+	if idx := s.mountIdx.Load(); idx != nil {
+		return idx.byPath[path]
 	}
-	return ip
+	return nil
 }
 
 func (s *Server) handleHLS(w http.ResponseWriter, r *http.Request) {
@@ -440,7 +449,7 @@ func (s *Server) serveHLS(w http.ResponseWriter, r *http.Request, mountName, fil
 		http.NotFound(w, r)
 		return
 	}
-	m.touch(clientIP(r))
+	m.touchHLS(s.listenerIdentityFromRequest(r))
 
 	switch {
 	case file == "index.m3u8":
@@ -529,4 +538,6 @@ func (s *Server) ApplyConfig(newCfg *Config) {
 		}
 	}
 	s.cfg = newCfg
+	s.refreshMountIndexLocked()
+	s.setTrustedProxies(newCfg.TrustedProxies)
 }
