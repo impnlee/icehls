@@ -7,11 +7,11 @@ import (
 	"strings"
 )
 
-// cloudflarePrefixes are Cloudflare's published edge ranges:
-// https://www.cloudflare.com/ips-v4 and https://www.cloudflare.com/ips-v6.
-// They are always trusted so an existing Cloudflare setup keeps working
-// without extra configuration.
-var cloudflarePrefixes = mustParsePrefixes([]string{
+// builtinProxyPrefixes are always trusted without configuration: Cloudflare's
+// published edge ranges (https://www.cloudflare.com/ips-v4 and
+// https://www.cloudflare.com/ips-v6) and loopback. Loopback lets a local
+// tunnel such as cloudflared report the real listener IP and country.
+var builtinProxyPrefixes = mustParsePrefixes([]string{
 	"173.245.48.0/20",
 	"103.21.244.0/22",
 	"103.22.200.0/22",
@@ -34,6 +34,8 @@ var cloudflarePrefixes = mustParsePrefixes([]string{
 	"2405:8100::/32",
 	"2a06:98c0::/29",
 	"2c0f:f248::/32",
+	"127.0.0.0/8",
+	"::1/128",
 })
 
 func mustParsePrefixes(list []string) []netip.Prefix {
@@ -81,10 +83,10 @@ func addProxyPrefix(set *trustedProxySet, p netip.Prefix) {
 
 func compileTrustedProxies(extra []string) *trustedProxySet {
 	set := &trustedProxySet{
-		v4: make([]netip.Prefix, 0, len(cloudflarePrefixes)),
-		v6: make([]netip.Prefix, 0, 8),
+		v4: make([]netip.Prefix, 0, len(builtinProxyPrefixes)+len(extra)),
+		v6: make([]netip.Prefix, 0, len(builtinProxyPrefixes)+len(extra)),
 	}
-	for _, p := range cloudflarePrefixes {
+	for _, p := range builtinProxyPrefixes {
 		addProxyPrefix(set, p)
 	}
 	for _, s := range extra {
@@ -136,9 +138,9 @@ func peerIP(remoteAddr string) string {
 }
 
 // resolveClientIP returns the listener address and whether the request came
-// from Cloudflare or a configured trusted proxy. Forwarding headers are used
-// only for those peers. Other clients use their direct connection address, so
-// they cannot fake their IP or country.
+// from Cloudflare, loopback, or a configured trusted proxy. Forwarding headers
+// are used only for those peers. Other clients use their direct connection
+// address, so they cannot fake their IP or country.
 func (s *Server) resolveClientIP(r *http.Request) (ip string, trusted bool) {
 	peer := peerIP(r.RemoteAddr)
 	if !s.isTrustedIP(peer) {
@@ -171,7 +173,7 @@ func (s *Server) clientIP(r *http.Request) string {
 }
 
 // countryFromRequest returns the CF-IPCountry code for a request from
-// Cloudflare or a configured trusted proxy.
+// Cloudflare, loopback, or a configured trusted proxy.
 func countryFromRequest(r *http.Request, trusted bool) string {
 	if !trusted {
 		return ""
