@@ -12,27 +12,28 @@ import (
 )
 
 type mountStatus struct {
-	Path        string `json:"path"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Active      bool   `json:"active"`
-	Codec       string `json:"codec"`
-	Profile     string `json:"profile"`
-	BitrateKbps int    `json:"bitrate_kbps"`
-	SampleRate  int    `json:"sample_rate"`
-	Channels    int    `json:"channels"`
-	Source      string `json:"source"`
-	UptimeSec   int64  `json:"uptime_sec"`
-	Listeners   int    `json:"listeners"`
-	Segments    int    `json:"segments"`
-	Title       string `json:"title"`
-	StationName string `json:"station_name"`
-	StationDesc string `json:"station_description"`
-	Genre       string `json:"genre"`
-	URL         string `json:"url"`
-	StreamURL   string `json:"stream_url"`
-	HLSURL      string `json:"hls_url"`
-	EncoderURL  string `json:"encoder_url"`
+	Path            string             `json:"path"`
+	Name            string             `json:"name"`
+	Description     string             `json:"description"`
+	Active          bool               `json:"active"`
+	Codec           string             `json:"codec"`
+	Profile         string             `json:"profile"`
+	BitrateKbps     int                `json:"bitrate_kbps"`
+	SampleRate      int                `json:"sample_rate"`
+	Channels        int                `json:"channels"`
+	Source          string             `json:"source"`
+	UptimeSec       int64              `json:"uptime_sec"`
+	Listeners       int                `json:"listeners"`
+	ListenerDetails []ListenerSnapshot `json:"listener_details,omitempty"`
+	Segments        int                `json:"segments"`
+	Title           string             `json:"title"`
+	StationName     string             `json:"station_name"`
+	StationDesc     string             `json:"station_description"`
+	Genre           string             `json:"genre"`
+	URL             string             `json:"url"`
+	StreamURL       string             `json:"stream_url"`
+	HLSURL          string             `json:"hls_url"`
+	EncoderURL      string             `json:"encoder_url"`
 }
 
 type statusResponse struct {
@@ -146,24 +147,25 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Mounts:       make([]mountStatus, 0, len(mounts)),
 	}
 	for _, m := range mounts {
-		snap := m.snapshot(now)
+		snap := m.snapshotWithListeners(now)
 		ms := mountStatus{
-			Path:        snap.Path,
-			Name:        snap.Name,
-			Description: snap.Description,
-			Active:      snap.Active,
-			Codec:       snap.Codec,
-			Profile:     snap.Profile,
-			BitrateKbps: (snap.Bitrate + 500) / 1000,
-			SampleRate:  snap.SampleRate,
-			Channels:    snap.Channels,
-			Listeners:   snap.Listeners,
-			Segments:    snap.Segments,
-			Title:       snap.Title,
-			StationName: snap.StationName,
-			StationDesc: snap.StationDesc,
-			Genre:       snap.StationGenre,
-			URL:         snap.StationURL,
+			Path:            snap.Path,
+			Name:            snap.Name,
+			Description:     snap.Description,
+			Active:          snap.Active,
+			Codec:           snap.Codec,
+			Profile:         snap.Profile,
+			BitrateKbps:     (snap.Bitrate + 500) / 1000,
+			SampleRate:      snap.SampleRate,
+			Channels:        snap.Channels,
+			Listeners:       snap.Listeners,
+			ListenerDetails: snap.ListenerDetails,
+			Segments:        snap.Segments,
+			Title:           snap.Title,
+			StationName:     snap.StationName,
+			StationDesc:     snap.StationDesc,
+			Genre:           snap.StationGenre,
+			URL:             snap.StationURL,
 		}
 		if snap.Active {
 			ms.Source = snap.Source
@@ -412,7 +414,7 @@ func (s *Server) handleMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 
 	m.SetTitle(song)
-	s.log.Printf("metadata updated mount=%s title=%q by %s", mountPath, song, clientIP(r))
+	s.log.Printf("metadata updated mount=%s title=%q by %s", mountPath, song, s.clientIP(r))
 
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -453,7 +455,7 @@ func (s *Server) handleConfigSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.ApplyConfig(next)
-	s.log.Printf("configuration saved by %s (web %s, source %s)", clientIP(r), next.Listen, next.SourceListen)
+	s.log.Printf("configuration saved by %s (web %s, source %s)", s.clientIP(r), next.Listen, next.SourceListen)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
