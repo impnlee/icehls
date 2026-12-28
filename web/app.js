@@ -10,7 +10,7 @@ function el(tag, cls, text) {
 }
 
 async function api(path, opts) {
-  const options = Object.assign({ credentials: 'same-origin', headers: {} }, opts || {});
+  const options = Object.assign({ credentials: 'same-origin', cache: 'no-store', headers: {} }, opts || {});
   if (options.body) options.headers['Content-Type'] = 'application/json';
   const res = await fetch(path, options);
   if (!res.ok) {
@@ -126,27 +126,93 @@ function renderListenersDialog(m) {
   $('#listenersBody').replaceChildren(renderListenersTable(m.listener_details || []));
 }
 
+function listenersDialogOpen() {
+  const dlg = $('#listenersDialog');
+  return !!dlg.open || dlg.classList.contains('fallback');
+}
+
+function showListenersDialog() {
+  const dlg = $('#listenersDialog');
+  if (listenersDialogOpen()) return;
+  document.body.classList.add('modal-open');
+  if (typeof dlg.showModal === 'function') {
+    try {
+      dlg.showModal();
+      return;
+    } catch (_) { /* use the fixed overlay below */ }
+  }
+  dlg.classList.add('fallback');
+  dlg.setAttribute('open', '');
+  $('#listenersBackdrop').classList.remove('hidden');
+}
+
+function afterListenersClose() {
+  const dlg = $('#listenersDialog');
+  dlg.classList.remove('fallback');
+  document.body.classList.remove('modal-open');
+  $('#listenersBackdrop').classList.add('hidden');
+  const path = openListenersPath;
+  openListenersPath = null;
+  if (!path) return;
+  const btn = [...document.querySelectorAll('.stat.clickable')].find((b) => b.dataset.mount === path);
+  if (btn) btn.focus();
+}
+
+function closeListenersDialog() {
+  const dlg = $('#listenersDialog');
+  if (!listenersDialogOpen()) return;
+  if (dlg.classList.contains('fallback')) {
+    dlg.removeAttribute('open');
+    afterListenersClose();
+    return;
+  }
+  if (typeof dlg.close === 'function' && dlg.open) {
+    dlg.close();
+    return;
+  }
+  dlg.removeAttribute('open');
+  afterListenersClose();
+}
+
 function openListeners(m) {
   openListenersPath = m.path;
   renderListenersDialog(m);
-  const dlg = $('#listenersDialog');
-  if (!dlg.open) dlg.showModal();
+  showListenersDialog();
 }
 
 function refreshOpenListeners(mounts) {
-  const dlg = $('#listenersDialog');
-  if (!dlg.open || !openListenersPath) return;
+  if (!listenersDialogOpen() || !openListenersPath) return;
   const m = mounts.find((x) => x.path === openListenersPath);
   if (!m || !m.active) {
-    dlg.close();
+    closeListenersDialog();
     return;
   }
   renderListenersDialog(m);
 }
 
+let lastMountsSignature = '';
+let uptimeNodes = new Map();
+
+function mountsKey(mounts) {
+  return JSON.stringify(mounts.map((m) => [
+    m.path, m.name || '', m.description || '', !!m.active, m.codec || '', m.profile || '',
+    m.bitrate_kbps || 0, m.sample_rate || 0, m.channels || 0, m.source || '',
+    m.listeners || 0, m.title || '', m.station_name || '', m.genre || '',
+    m.stream_url || '', m.hls_url || '', m.encoder_url || '', player.mount === m.path,
+  ]));
+}
+
+function updateMountUptimes(mounts) {
+  for (const m of mounts) {
+    const node = uptimeNodes.get(m.path);
+    if (node) node.textContent = fmtUptime(m.uptime_sec);
+  }
+}
+
 function renderMounts(mounts) {
   const root = $('#mounts');
   root.replaceChildren();
+  uptimeNodes = new Map();
   if (!mounts.length) {
     root.appendChild(el('div', 'card', 'No mount points yet. Add one in the configuration below.'));
     return;
@@ -173,7 +239,9 @@ function renderMounts(mounts) {
         if (ariaLabel) st.setAttribute('aria-label', ariaLabel);
         st.addEventListener('click', onClick);
       }
-      st.appendChild(el('b', null, value));
+      const valueEl = el('b', null, value);
+      if (label === 'Uptime' && m.active) uptimeNodes.set(m.path, valueEl);
+      st.appendChild(valueEl);
       st.appendChild(el('span', null, label));
       stats.appendChild(st);
     };
@@ -226,19 +294,31 @@ function renderMounts(mounts) {
   }
 }
 
+let statusLoading = false;
+
 async function refreshStatus() {
+  if (statusLoading || document.visibilityState === 'hidden') return;
+  statusLoading = true;
   try {
     const st = await api('/api/status');
     $('#version').textContent = 'v' + st.version;
     const anyLive = st.mounts.some((m) => m.active);
     $('#liveDot').classList.toggle('on', anyLive);
     $('#banner').classList.add('hidden');
-    renderMounts(st.mounts);
+    const key = mountsKey(st.mounts);
+    if (key !== lastMountsSignature) {
+      renderMounts(st.mounts);
+      lastMountsSignature = key;
+    } else {
+      updateMountUptimes(st.mounts);
+    }
     refreshOpenListeners(st.mounts);
   } catch (err) {
     const banner = $('#banner');
     banner.textContent = 'Cannot load status: ' + err.message;
     banner.classList.remove('hidden');
+  } finally {
+    statusLoading = false;
   }
 }
 
@@ -281,7 +361,7 @@ function renderUpdate(st) {
 }
 
 async function refreshUpdate(force) {
-  if (updateInstalling) return;
+  if (updateInstalling || document.visibilityState === 'hidden') return;
   try {
     const st = force
       ? await api('/api/update', { method: 'POST', body: JSON.stringify({ action: 'check' }) })
@@ -543,18 +623,55 @@ $('#cfg').addEventListener('submit', saveConfig);
 $('#addMount').addEventListener('click', () => addMountRow());
 $('#refresh').addEventListener('click', refreshStatus);
 
-$('#listenersClose').addEventListener('click', () => $('#listenersDialog').close());
+$('#listenersClose').addEventListener('click', closeListenersDialog);
+$('#listenersBackdrop').addEventListener('click', closeListenersDialog);
 $('#listenersDialog').addEventListener('click', (ev) => {
   const dlg = ev.currentTarget;
   const r = dlg.getBoundingClientRect();
-  if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) dlg.close();
+  if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) closeListenersDialog();
 });
 $('#listenersDialog').addEventListener('close', () => {
-  const path = openListenersPath;
-  openListenersPath = null;
-  if (!path) return;
-  const btn = [...document.querySelectorAll('.stat.clickable')].find((b) => b.dataset.mount === path);
-  if (btn) btn.focus();
+  if (!listenersDialogOpen()) afterListenersClose();
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && $('#listenersDialog').classList.contains('fallback')) closeListenersDialog();
+});
+
+/* ---------- tabs ---------- */
+
+const tabs = [...document.querySelectorAll('.tabs [data-tab]')];
+const tabPanels = [...document.querySelectorAll('.tab-panel')];
+const saveBar = $('#saveBar');
+
+function showTab(name, updateHash) {
+  if (!tabs.some((a) => a.dataset.tab === name)) name = 'streams';
+  for (const a of tabs) {
+    if (a.dataset.tab === name) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  }
+  for (const p of tabPanels) {
+    p.classList.toggle('hidden', p.dataset.panel !== name);
+  }
+  saveBar.classList.toggle('hidden', name === 'streams');
+  if (updateHash && location.hash !== '#' + name) {
+    history.replaceState(null, '', '#' + name);
+  }
+}
+
+for (const a of document.querySelectorAll('[data-tab], [data-tab-link]')) {
+  a.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    showTab(a.dataset.tab || a.dataset.tabLink, true);
+  });
+}
+window.addEventListener('hashchange', () => showTab(location.hash.slice(1), false));
+showTab(location.hash.slice(1), false);
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    refreshStatus();
+    refreshUpdate(false);
+  }
 });
 
 (async function init() {
