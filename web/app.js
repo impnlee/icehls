@@ -61,6 +61,89 @@ function urlRow(label, url) {
   return wrap;
 }
 
+let regionNames = null;
+try {
+  if (typeof Intl !== 'undefined' && Intl.DisplayNames) {
+    regionNames = new Intl.DisplayNames(['en'], { type: 'region' });
+  }
+} catch (_) { /* older browser */ }
+
+function fmtCountry(code) {
+  if (!code) return '—';
+  if (regionNames) {
+    try {
+      const name = regionNames.of(code);
+      if (name && name !== code) return name + ' (' + code + ')';
+    } catch (_) { /* unknown region code */ }
+  }
+  return code;
+}
+
+function renderListenersTable(list) {
+  if (!list || !list.length) {
+    return el('div', 'hint', 'No active listeners.');
+  }
+  const scroll = el('div', 'listener-scroll');
+  const table = el('table', 'listener-table');
+  const thead = el('thead');
+  const hr = el('tr');
+  for (const h of ['IP address', 'Country', 'User agent', 'Listening', 'Via']) {
+    const th = el('th', null, h);
+    th.scope = 'col';
+    hr.appendChild(th);
+  }
+  thead.appendChild(hr);
+  table.appendChild(thead);
+  const tbody = el('tbody');
+  const cell = (label, cls, text) => {
+    const td = el('td', cls, text);
+    td.dataset.label = label;
+    return td;
+  };
+  for (const l of list) {
+    const tr = el('tr');
+    tr.appendChild(cell('IP address', 'mono', l.ip || '—'));
+    const country = cell('Country', null, fmtCountry(l.country));
+    if (l.country) country.title = l.country;
+    tr.appendChild(country);
+    const ua = cell('User agent', 'ua', l.user_agent || '—');
+    if (l.user_agent) ua.title = l.user_agent;
+    tr.appendChild(ua);
+    tr.appendChild(cell('Listening', null, fmtUptime(l.duration_sec)));
+    tr.appendChild(cell('Via', null, l.via || '—'));
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  scroll.appendChild(table);
+  return scroll;
+}
+
+let openListenersPath = null;
+
+function renderListenersDialog(m) {
+  const count = m.listeners || 0;
+  $('#listenersSub').textContent = (m.name || m.path) + ' · ' + count + (count === 1 ? ' listener' : ' listeners');
+  $('#listenersBody').replaceChildren(renderListenersTable(m.listener_details || []));
+}
+
+function openListeners(m) {
+  openListenersPath = m.path;
+  renderListenersDialog(m);
+  const dlg = $('#listenersDialog');
+  if (!dlg.open) dlg.showModal();
+}
+
+function refreshOpenListeners(mounts) {
+  const dlg = $('#listenersDialog');
+  if (!dlg.open || !openListenersPath) return;
+  const m = mounts.find((x) => x.path === openListenersPath);
+  if (!m || !m.active) {
+    dlg.close();
+    return;
+  }
+  renderListenersDialog(m);
+}
+
 function renderMounts(mounts) {
   const root = $('#mounts');
   root.replaceChildren();
@@ -80,8 +163,16 @@ function renderMounts(mounts) {
     card.appendChild(head);
 
     const stats = el('div', 'stats');
-    const addStat = (label, value) => {
-      const st = el('div', 'stat');
+    const addStat = (label, value, onClick, ariaLabel) => {
+      const st = el(onClick ? 'button' : 'div', 'stat' + (onClick ? ' clickable' : ''));
+      if (onClick) {
+        st.type = 'button';
+        st.title = 'Show listener details';
+        st.dataset.mount = m.path;
+        st.setAttribute('aria-haspopup', 'dialog');
+        if (ariaLabel) st.setAttribute('aria-label', ariaLabel);
+        st.addEventListener('click', onClick);
+      }
       st.appendChild(el('b', null, value));
       st.appendChild(el('span', null, label));
       stats.appendChild(st);
@@ -91,7 +182,8 @@ function renderMounts(mounts) {
         ? m.profile
         : (m.codec || '?') + (m.profile ? ' ' + m.profile : '');
       addStat('Codec', codecName + (m.bitrate_kbps ? ' ' + m.bitrate_kbps + 'k' : ''));
-      addStat('Listeners', String(m.listeners));
+      addStat('Listeners', String(m.listeners), () => openListeners(m),
+        'Show listener details for ' + (m.name || m.path) + ', ' + m.listeners + (m.listeners === 1 ? ' listener' : ' listeners'));
       addStat('Uptime', fmtUptime(m.uptime_sec));
     } else {
       addStat('Codec', '—');
@@ -142,6 +234,7 @@ async function refreshStatus() {
     $('#liveDot').classList.toggle('on', anyLive);
     $('#banner').classList.add('hidden');
     renderMounts(st.mounts);
+    refreshOpenListeners(st.mounts);
   } catch (err) {
     const banner = $('#banner');
     banner.textContent = 'Cannot load status: ' + err.message;
@@ -291,7 +384,7 @@ function loadHlsLib() {
 }
 
 function attachHls(HlsLib, url) {
-  const hls = new HlsLib({ liveSyncDurationCount: 2 });
+  const hls = new HlsLib({ liveSyncDurationCount: 2, backBufferLength: 30 });
   player.hls = hls;
   hls.on(HlsLib.Events.MANIFEST_PARSED, () => {
     audioEl.play().catch(() => {});
@@ -380,8 +473,9 @@ function fillForm(cfg) {
   form.source_listen.value = cfg.source_listen || '';
   form.source_password.value = cfg.source_password || '';
   form.admin_password.value = cfg.admin_password || '';
+  form.trusted_proxies.value = (cfg.trusted_proxies || []).join(', ');
   form.segment_duration.value = cfg.hls ? cfg.hls.segment_duration : 2;
-  form.playlist_size.value = cfg.hls ? cfg.hls.playlist_size : 6;
+  form.playlist_size.value = cfg.hls ? cfg.hls.playlist_size : 10;
   form.update_check.checked = cfg.update_check !== false;
   form.auto_update.checked = !!cfg.auto_update;
   $('#mountRows').replaceChildren();
@@ -421,6 +515,7 @@ async function saveConfig(ev) {
     source_listen: form.source_listen.value.trim(),
     source_password: form.source_password.value,
     admin_password: form.admin_password.value,
+    trusted_proxies: form.trusted_proxies.value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean),
     hls: {
       segment_duration: parseFloat(form.segment_duration.value),
       playlist_size: parseInt(form.playlist_size.value, 10),
@@ -447,6 +542,20 @@ async function saveConfig(ev) {
 $('#cfg').addEventListener('submit', saveConfig);
 $('#addMount').addEventListener('click', () => addMountRow());
 $('#refresh').addEventListener('click', refreshStatus);
+
+$('#listenersClose').addEventListener('click', () => $('#listenersDialog').close());
+$('#listenersDialog').addEventListener('click', (ev) => {
+  const dlg = ev.currentTarget;
+  const r = dlg.getBoundingClientRect();
+  if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) dlg.close();
+});
+$('#listenersDialog').addEventListener('close', () => {
+  const path = openListenersPath;
+  openListenersPath = null;
+  if (!path) return;
+  const btn = [...document.querySelectorAll('.stat.clickable')].find((b) => b.dataset.mount === path);
+  if (btn) btn.focus();
+});
 
 (async function init() {
   await loadConfig();
