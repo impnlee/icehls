@@ -32,7 +32,7 @@
     </div>
     <div class="update-actions">
       <button id="updateCheck" class="ghost" type="button">Check for updates</button>
-      <button id="updateInstall" class="primary small hidden" type="button">Update now</button>
+      <button id="updateInstall" class="primary small hidden">Update now</button>
     </div>
   </section>
 
@@ -78,6 +78,10 @@
             <input name="admin_password" type="text" required>
             <span class="hint">Login for this page (user name: <code>admin</code>).</span>
           </label>
+          <label>Trusted proxies (optional)
+            <input name="trusted_proxies" type="text" placeholder="127.0.0.1, 10.0.0.0/8">
+            <span class="hint">IP addresses or CIDR ranges, separated by commas. Cloudflare ranges are always trusted. Other requests cannot set listener IP or country with headers.</span>
+          </label>
         </div>
       </fieldset>
 
@@ -90,7 +94,7 @@
           </label>
           <label>Playlist size (segments)
             <input name="playlist_size" type="number" min="3" max="30" step="1" required>
-            <span class="hint">3 to 30. How many segments the playlist keeps.</span>
+            <span class="hint">3 to 30. Default 10. How many segments the playlist keeps.</span>
           </label>
         </div>
       </fieldset>
@@ -117,6 +121,16 @@
     </form>
   </section>
 </main>
+<dialog id="listenersDialog" class="listeners-dialog" aria-labelledby="listenersTitle" aria-describedby="listenersSub" aria-modal="true">
+  <div class="dialog-head">
+    <div>
+      <div id="listenersTitle" class="dialog-title">Current listeners</div>
+      <div id="listenersSub" class="dialog-sub"></div>
+    </div>
+    <button id="listenersClose" class="ghost" type="button">Close</button>
+  </div>
+  <div id="listenersBody"></div>
+</dialog>
 <script src="hls.min.js"></script>
 <script src="app.js"></script>
 </body>
