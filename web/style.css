@@ -327,8 +327,6 @@ input:focus { outline: none; border-color: var(--accent); }
 .proxy-notes { display: grid; gap: 8px; margin-top: 16px; color: #c4cad6; font-size: 13px; }
 .proxy-notes p { margin: 0; }
 .proxy-notes code { background: #10131a; border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; font-size: 12px; }
-#panel-configuration > .hint { margin: 0; }
-#panel-configuration > .hint a { color: var(--accent); }
 .hint { color: var(--muted); font-size: 12px; }
 .hint code { color: #cfd5e2; }
 
