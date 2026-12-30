@@ -526,29 +526,11 @@ func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	version := strings.TrimPrefix(rel.TagName, "v")
 	s.log.Printf("updated IceHLS to %s (%s)", version, exe)
-	msg := "Update installed. The server restarts now."
-	restarting := true
-	serviceMode := s.windowsServiceMode()
-	if serviceMode {
-		if s.restartWindowsService(version) {
-			msg = "Update installed. The IceHLS Windows service restarts now."
-		} else {
-			msg = "Update installed, but IceHLS could not restart the Windows service automatically. Restart the IceHLS Windows service by hand to use version " + version + "."
-			restarting = false
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":         true,
-		"message":    msg,
-		"version":    version,
-		"restarting": restarting,
-	})
-	if restarting && !serviceMode {
-		go func() {
-			time.Sleep(600 * time.Millisecond)
-			s.restartForUpdate()
-		}()
-	}
+	s.startRestart(w,
+		"Update installed. The server restarts now.",
+		"Update installed. The IceHLS Windows service restarts now.",
+		"Update installed, but IceHLS could not restart the Windows service automatically. Restart the IceHLS Windows service by hand to use version "+version+".",
+		map[string]any{"version": version})
 }
 
 // installUpdateNow is used by the automatic update check.
@@ -567,12 +549,12 @@ func (s *Server) installUpdateNow() {
 	version := strings.TrimPrefix(rel.TagName, "v")
 	s.log.Printf("updated IceHLS to %s (%s)", version, exe)
 	if s.windowsServiceMode() {
-		s.restartWindowsService(version)
+		s.restartWindowsService()
 		return
 	}
 	go func() {
 		time.Sleep(600 * time.Millisecond)
-		s.restartForUpdate()
+		s.restartServer()
 	}()
 }
 
@@ -586,9 +568,9 @@ func (s *Server) windowsServiceMode() bool {
 // start itself again. It returns false and logs the manual restart instruction
 // when the helper cannot start. It never starts a new process outside the
 // service manager.
-func (s *Server) restartWindowsService(version string) bool {
+func (s *Server) restartWindowsService() bool {
 	fail := func(err error) bool {
-		s.log.Printf("automatic service restart failed: %v. Restart the IceHLS Windows service by hand to use version %s.", err, version)
+		s.log.Printf("automatic service restart failed: %v. Restart the IceHLS Windows service by hand.", err)
 		return false
 	}
 	if s.svc == nil {
@@ -608,21 +590,66 @@ func (s *Server) restartWindowsService(version string) bool {
 	if err := startRestartHelper(exe); err != nil {
 		return fail(fmt.Errorf("cannot start the restart helper: %w", err))
 	}
-	s.log.Printf("restarting the IceHLS Windows service for the update")
+	s.log.Printf("restarting the IceHLS Windows service")
 	return true
 }
 
-func (s *Server) restartForUpdate() {
+// startRestart replies to an admin request, then restarts the server so the
+// reply reaches the page first. On a Windows service the helper restarts the
+// service instead. extra fields are added to the JSON reply.
+func (s *Server) startRestart(w http.ResponseWriter, okMsg, serviceMsg, failMsg string, extra map[string]any) {
+	msg, restarting := okMsg, true
+	serviceMode := s.windowsServiceMode()
+	if serviceMode {
+		if s.restartWindowsService() {
+			msg = serviceMsg
+		} else {
+			msg = failMsg
+			restarting = false
+		}
+	}
+	reply := map[string]any{"ok": true, "message": msg, "restarting": restarting}
+	for k, v := range extra {
+		reply[k] = v
+	}
+	writeJSON(w, http.StatusOK, reply)
+	if restarting && !serviceMode {
+		go func() {
+			time.Sleep(600 * time.Millisecond)
+			s.restartServer()
+		}()
+	}
+}
+
+// handleRestart restarts the server from the admin page (POST /api/restart).
+func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	s.log.Printf("restart requested by %s", s.clientIP(r))
+	s.startRestart(w,
+		"Restarting the server now.",
+		"The IceHLS Windows service restarts now.",
+		"IceHLS could not restart the Windows service automatically. Restart the IceHLS Windows service by hand.",
+		nil)
+}
+
+// restartServer stops the listeners and starts a new server process with the
+// same arguments and config.
+func (s *Server) restartServer() {
 	exe, err := executablePath()
 	if err != nil {
 		s.log.Printf("restart failed: %v", err)
 		return
 	}
-	s.restarting.Store(true)
-	s.log.Printf("restarting the server for the update")
+	if !s.restarting.CompareAndSwap(false, true) {
+		return
+	}
+	s.log.Printf("restarting the server")
 	s.Shutdown(3 * time.Second)
 	if err := restartProcess(exe, os.Args); err != nil {
-		s.log.Printf("restart failed: %v. Start IceHLS again to use the new version.", err)
+		s.log.Printf("restart failed: %v. Start IceHLS again.", err)
 		os.Exit(1)
 	}
 }
