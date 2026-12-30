@@ -392,13 +392,18 @@ async function installUpdate() {
   updateInstalling = true;
   btn.disabled = true;
   renderUpdate({ current_version: '?', installing: true });
+  const before = await serverStartId();
   try {
     const res = await api('/api/update', { method: 'POST', body: JSON.stringify({ action: 'install' }) });
     $('#updateTitle').textContent = res.message || 'Update installed.';
     $('#updateDetail').textContent = res.restarting
       ? 'The page reloads when the server is back.'
       : 'Restart the service to use the new version.';
-    if (res.restarting) waitForRestart();
+    if (res.restarting) {
+      waitForRestart(before);
+    } else {
+      updateInstalling = false;
+    }
   } catch (err) {
     updateInstalling = false;
     $('#updateTitle').textContent = 'Update failed';
@@ -408,23 +413,62 @@ async function installUpdate() {
   }
 }
 
-function waitForRestart() {
+// serverStartId returns a value that is unique for each server start, or
+// null when the server does not answer.
+async function serverStartId() {
+  try {
+    const res = await fetch('/healthz', { cache: 'no-store' });
+    if (!res.ok) return null;
+    return res.headers.get('X-IceHLS-Start') || '';
+  } catch (_) {
+    return null;
+  }
+}
+
+// waitForRestart reloads the page when a new server process answers. before
+// is the start time of the old server, or null if it was not known.
+function waitForRestart(before) {
   let tries = 0;
+  let sawDown = false;
   const timer = setInterval(async () => {
     tries++;
-    try {
-      const res = await fetch('/healthz', { cache: 'no-store' });
-      if (res.ok) {
-        clearInterval(timer);
-        location.reload();
-      }
-    } catch (_) { /* server is down while it restarts */ }
+    const start = await serverStartId();
+    if (start === null) {
+      sawDown = true;
+    } else if (before !== null ? start !== before : sawDown) {
+      clearInterval(timer);
+      location.reload();
+      return;
+    }
     if (tries > 60) clearInterval(timer);
-  }, 1500);
+  }, 1000);
+}
+
+async function restartServer() {
+  const btn = $('#restartServer');
+  if (!window.confirm('Restart the server now? Listeners disconnect for a few seconds.')) return;
+  btn.disabled = true;
+  btn.textContent = 'Restarting…';
+  const before = await serverStartId();
+  try {
+    const res = await api('/api/restart', { method: 'POST' });
+    $('#updateTitle').textContent = res.message || 'Restarting the server.';
+    $('#updateDetail').textContent = res.restarting
+      ? 'The page reloads when the server is back.'
+      : 'Restart the service by hand.';
+    if (res.restarting) waitForRestart(before);
+  } catch (err) {
+    $('#updateTitle').textContent = 'Restart failed';
+    $('#updateDetail').textContent = err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Restart server';
+  }
 }
 
 $('#updateCheck').addEventListener('click', checkUpdates);
 $('#updateInstall').addEventListener('click', installUpdate);
+$('#restartServer').addEventListener('click', restartServer);
 
 /* ---------- audio preview player ---------- */
 
