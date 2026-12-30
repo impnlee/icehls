@@ -150,6 +150,7 @@ Station name and description come from the source headers `icy-name`,
 - Icecast-style status page: `http://SERVER:8080/status.xsl`
 - Admin page: `http://SERVER:8080/admin/` (user `admin`, password `changeme`)
 - Update status (admin login): `http://SERVER:8080/api/update`
+- Restart the server (admin login): `http://SERVER:8080/api/restart`
 - Health check: `http://SERVER:8080/healthz`
 
 HLS listeners can use any player that supports HLS (Safari, hls.js, VLC, TiviMate,
@@ -293,8 +294,8 @@ The GitHub Actions workflow in `.github/workflows/release.yml` runs when you
 push a version tag:
 
 ```sh
-git tag v1.8.1
-git push origin v1.8.1
+git tag v1.9.0
+git push origin v1.9.0
 ```
 
 It builds and attaches one zip per target plus `checksums.txt`:
@@ -327,6 +328,16 @@ curl -u admin:PASSWORD -X POST http://SERVER:8080/api/update \
 `GET /api/update` returns the current and latest version, and
 `POST /api/update` with `{"action":"check"}` checks GitHub at once. Both need
 the admin password.
+
+## Restart
+
+Click **Restart server** on the Streams tab of the admin page, or call:
+
+```sh
+curl -u admin:PASSWORD -X POST http://SERVER:8080/api/restart
+```
+
+The server stops, then starts again with the same config. Listeners and encoders disconnect for a few seconds and must reconnect. The config file is not changed. If IceHLS runs as a Windows service, it starts a helper (`icehls restart`) that stops and starts the service. In Docker, use `docker restart icehls` instead.
 
 Notes: the config file is not changed by an update. On Linux and macOS the
 new binary is swapped in and the process restarts itself. On Windows the old
