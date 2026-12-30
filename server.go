@@ -351,6 +351,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 	webRoot, _ := fs.Sub(webFS, "web")
 
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		// The start time lets the admin page tell when a restart is done.
+		w.Header().Set("X-IceHLS-Start", strconv.FormatInt(s.startedAt.UnixNano(), 10))
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Write([]byte("ok\n"))
 	})
