@@ -11,6 +11,9 @@ It does not transcode, so the CPU load stays low even with many listeners.
   on a separate source port. Works with BUTT, ffmpeg, liquidsoap and others.
 - HLS output (MPEG-TS, 188-byte packets) per mount point. Segments are shared
   in memory, so each listener costs almost no CPU.
+- Browser player page on mount URLs (`/stream`): tries HLS first and falls
+  back to raw audio on a fatal HLS error or after 8 seconds without playback.
+  Non-browser requests still get the raw audio stream.
 - Icecast-style raw audio relay at `/stream`: the original MP3 or ADTS AAC
   frames, for old players and `<audio>` tags. ICY metadata (`Icy-MetaData: 1`)
   carries the song title. Each new listener gets a start burst of up to 4 s
@@ -149,9 +152,20 @@ not the source port. See **Local reverse proxy** below.
 - The source port (`source_listen`, `8000` by default) also serves the public
   status, API, HLS and raw stream paths, like an Icecast server. Encoders can
   send metadata updates there.
+- Browser player page: when a browser opens `http://SERVER:8080/stream` (a
+  page request with `Accept: text/html`), IceHLS serves a small player page
+  instead of raw audio. `/stream/` works the same way. The page tries HLS
+  first and switches to the raw audio stream on a fatal HLS error or after
+  8 seconds without playback. `<audio>` elements, Icecast players and scripts
+  do not ask for `text/html`, so they still get the raw stream.
 - HLS playlist: `http://SERVER:8080/stream/index.m3u8` and
   `http://SERVER:8080/hls/stream/index.m3u8`. Use the web port (`listen`)
   for listeners; the source port serves the same paths too.
+- Stream URLs in JSON: `/status-json.xsl` sources have `listenurl` and
+  `raw_url` (raw audio) and `hls_url` (HLS playlist). `/api/streams` entries
+  and `/api/status` mounts have `stream_url` and `raw_url` (raw audio) and
+  `hls_url` (HLS playlist). The admin page uses `raw_url` and `hls_url` for
+  its stream URL rows.
 - Public stream API: `http://SERVER:8080/api/streams`
 - Icecast status JSON: `http://SERVER:8080/status-json.xsl`
 - Icecast-style status page: `http://SERVER:8080/status.xsl`
@@ -162,7 +176,8 @@ not the source port. See **Local reverse proxy** below.
 
 HLS listeners can use any player that supports HLS (Safari, hls.js, VLC, TiviMate,
 ...). The server sends `Access-Control-Allow-Origin: *` for HLS and status
-endpoints.
+endpoints. The browser player page loads the bundled hls.js from
+`/admin/hls.min.js`.
 
 Latency: the server publishes a segment as soon as it is full, so the delay
 comes from the segment length and the player buffer. Most players start two
@@ -385,8 +400,8 @@ The GitHub Actions workflow in `.github/workflows/release.yml` runs when you
 push a version tag:
 
 ```sh
-git tag v1.10.0
-git push origin v1.10.0
+git tag v1.11.0
+git push origin v1.11.0
 ```
 
 It builds and attaches one zip per target plus `checksums.txt`:
