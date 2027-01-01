@@ -21,7 +21,7 @@ It does not transcode, so the CPU load stays low even with many listeners.
 - AAC profile detection: Main, LC, SSR and LTP from the ADTS header, and
   HE-AAC (SBR) from the audio frames.
 - Icecast-compatible metadata: `icy-name` and other station headers from the
-  source, song titles via `/admin/metadata` or `/admin/cgi`, on the web port or
+  source, song titles via `/admin/metadata` or `/admin.cgi`, on the web port or
   the source port.
 - Icecast-compatible status endpoints: `/status-json.xsl`, `/status.xsl` and
   `/status`, with CORS headers for cross-domain pages.
@@ -360,7 +360,7 @@ again and to install an update.
 - **Manual install:** click **Update now** in the admin page, or call:
 
 ```sh
-curl -u admin:ASSWORD -X POST http://SERVER:8080/api/update \
+curl -u admin:PASSWORD -X POST http://SERVER:8080/api/update \
   -H 'Content-Type: application/json' -d '{"action":"install"}'
 ```
 
