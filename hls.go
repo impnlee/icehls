@@ -27,6 +27,7 @@ type Segment struct {
 	Seq           uint64
 	Name          string
 	Duration      float64
+	StartTime     time.Time // wall-clock start of the segment (program date time)
 	Discontinuity bool
 	Data          []byte
 }
@@ -84,11 +85,12 @@ type Mount struct {
 	discSeq     uint64
 	pendingDisc bool
 
-	cur     []byte
-	curDur  float64
-	curPTS  int64
-	curDisc bool
-	mux     *TSMuxer
+	cur      []byte
+	curDur   float64
+	curPTS   int64
+	curDisc  bool
+	curStart time.Time
+	mux      *TSMuxer
 
 	// plCache is the rendered playlist. It is rebuilt only when the segment
 	// window changes, and is never modified after it is built.
@@ -202,6 +204,7 @@ func (m *Mount) StartSource(codec, remote string, station StationInfo) error {
 	m.cur = nil
 	m.curDur = 0
 	m.curPTS = ptsBase
+	m.curStart = time.Time{}
 	m.pendingDisc = m.nextSeq > 0
 	m.mux = nil
 	m.broadcastLocked()
@@ -297,6 +300,7 @@ func (m *Mount) StopSource() {
 	m.active = false
 	m.cur = nil
 	m.curDur = 0
+	m.curStart = time.Time{}
 	m.closeRawSubsLocked()
 	m.broadcastLocked()
 }
@@ -346,6 +350,14 @@ func (m *Mount) Feed(f AudioFrame) error {
 	if len(m.cur) == 0 {
 		m.curDisc = m.pendingDisc
 		m.pendingDisc = false
+		if m.curDisc || len(m.segments) == 0 || m.segments[len(m.segments)-1].StartTime.IsZero() {
+			m.curStart = time.Now()
+		} else {
+			// Keep program date times in step with the media duration. This
+			// avoids drift when frames arrive in a small burst.
+			last := m.segments[len(m.segments)-1]
+			m.curStart = last.StartTime.Add(time.Duration(last.Duration * float64(time.Second)))
+		}
 		m.cur = m.mux.AppendTables(m.cur[:0])
 	}
 	durTicks := int64(f.Samples) * 90000 / int64(f.SampleRate)
@@ -389,12 +401,14 @@ func (m *Mount) flushLocked() {
 		Seq:           m.nextSeq,
 		Name:          fmt.Sprintf("seg_%d.ts", m.nextSeq),
 		Duration:      m.curDur,
+		StartTime:     m.curStart,
 		Discontinuity: m.curDisc,
 		Data:          m.cur,
 	}
 	m.nextSeq++
 	m.cur = nil
 	m.curDur = 0
+	m.curStart = time.Time{}
 	m.curDisc = false
 	m.plCache = nil
 	m.segments = append(m.segments, seg)
@@ -438,7 +452,7 @@ func (m *Mount) playlistLocked() []byte {
 		target = 1
 	}
 	var b strings.Builder
-	b.WriteString("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-INDEPENDENT-SEGMENTS\n")
+	b.WriteString("#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-INDEPENDENT-SEGMENTS\n")
 	fmt.Fprintf(&b, "#EXT-X-TARGETDURATION:%d\n", target)
 	fmt.Fprintf(&b, "#EXT-X-MEDIA-SEQUENCE:%d\n", m.segments[0].Seq)
 	if m.discSeq > 0 {
@@ -448,7 +462,10 @@ func (m *Mount) playlistLocked() []byte {
 		if s.Discontinuity && i > 0 {
 			b.WriteString("#EXT-X-DISCONTINUITY\n")
 		}
-		fmt.Fprintf(&b, "#EXTINF:%.3f,\n%s/%s\n", s.Duration, m.cfg.Path, s.Name)
+		if !s.StartTime.IsZero() {
+			fmt.Fprintf(&b, "#EXT-X-PROGRAM-DATE-TIME:%s\n", s.StartTime.UTC().Format("2006-01-02T15:04:05.000Z"))
+		}
+		fmt.Fprintf(&b, "#EXTINF:%.3f,\n%s\n", s.Duration, s.Name)
 	}
 	m.plCache = []byte(b.String())
 	return m.plCache
