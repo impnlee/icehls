@@ -433,6 +433,7 @@ func pumpFrames(m *Mount, codec *string, probe *aacProfileTracker, buf []byte) (
 func (m *Mount) logCodec(codec, profile string) {
 	m.mu.Lock()
 	removed := m.removed
+	path := m.cfg.Path
 	m.mu.Unlock()
 	if !removed {
 		label := strings.ToUpper(codec)
@@ -443,6 +444,6 @@ func (m *Mount) logCodec(codec, profile string) {
 		default:
 			label += "-" + strings.ToUpper(profile)
 		}
-		getLogger().Printf("source mount=%s detected codec=%s", m.cfg.Path, label)
+		getLogger().Printf("source mount=%s detected codec=%s", path, label)
 	}
 }
