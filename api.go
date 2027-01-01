@@ -181,14 +181,12 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		ms.HLSURL = ms.StreamURL + "/index.m3u8"
 		pw := cfg.SourcePassword
 		// The mount password may override the global one; only the admin sees this.
-		s.cfgMu.RLock()
-		for _, mc := range s.cfg.Mounts {
+		for _, mc := range cfg.Mounts {
 			if mc.Path == snap.Path && mc.Password != "" {
 				pw = mc.Password
 				break
 			}
 		}
-		s.cfgMu.RUnlock()
 		ms.EncoderURL = fmt.Sprintf("icecast://source:%s@%s:%s/%s", pw, host, srcPort, name)
 		resp.Mounts = append(resp.Mounts, ms)
 	}
