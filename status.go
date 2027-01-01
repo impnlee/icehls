@@ -20,6 +20,8 @@ type iceSource struct {
 	ListenerPeak      int    `json:"listener_peak"`
 	TotalBytesSent    int64  `json:"total_bytes_sent"`
 	ListenURL         string `json:"listenurl"`
+	HLSURL            string `json:"hls_url"`
+	RawURL            string `json:"raw_url"`
 	SampleRate        int    `json:"samplerate"`
 	ServerDescription string `json:"server_description,omitempty"`
 	ServerName        string `json:"server_name,omitempty"`
@@ -67,6 +69,7 @@ func makeIceSource(r *http.Request, snap MountSnapshot) iceSource {
 	if snap.Codec == "AAC" {
 		serverType = "audio/aac"
 	}
+	rawURL := hlsURLFor(r, snap.Path)
 	return iceSource{
 		AudioInfo:         fmt.Sprintf("channels=%d;samplerate=%d;bitrate=%d", snap.Channels, snap.SampleRate, kbps),
 		Bitrate:           kbps,
@@ -77,7 +80,9 @@ func makeIceSource(r *http.Request, snap MountSnapshot) iceSource {
 		Listeners:         snap.Listeners,
 		ListenerPeak:      snap.ListenerPeak,
 		TotalBytesSent:    snap.BytesSent,
-		ListenURL:         hlsURLFor(r, snap.Path),
+		ListenURL:         rawURL,
+		HLSURL:            rawURL + "/index.m3u8",
+		RawURL:            rawURL,
 		SampleRate:        snap.SampleRate,
 		ServerDescription: desc,
 		ServerName:        name,
@@ -197,6 +202,7 @@ type statusPageData struct {
 	StreamsURL  string
 	MetadataURL string
 	JSSnippet   string
+	URLSnippet  string
 	CurlExample string
 	SampleJSON  string
 	UpdateTitle string
@@ -345,11 +351,15 @@ var statusPageTmpl = template.Must(template.New("status").Parse(`<!doctype html>
     <tr><td>Same data in a simpler JSON form</td><td><code>{{.StreamsURL}}</code></td></tr>
     <tr><td>This status page</td><td><code>{{.StatusURL}}</code></td></tr>
   </table>
-  <p class="hint">Use your public address for this server (the one that <code>xfmnaga.impnlee.com</code> and <code>impnlee.com</code> reach it on) instead of the address in these examples. If the server is behind a proxy, add the public host and port.</p>
+  <p class="hint">Use your public address for this server (the one that <code>xfmnaga.impnlee.com</code> and <code>impnlee.com</code> reach it on) instead of the address in these examples. If the server is behind a proxy, add the public host and port. Each live source has <code>raw_url</code> (raw audio) and <code>hls_url</code> (HLS playlist) in the status JSON; <code>/api/streams</code> has the same fields.</p>
 
   <h3>Read the title in a web page (JavaScript)</h3>
   <pre><code>{{.JSSnippet}}</code></pre>
   <p class="hint">When only one stream is live, <code>icestats.source</code> is one object. When two or more are live, it is an array. The example handles both.</p>
+
+  <h3>Read the stream URLs (JavaScript)</h3>
+  <pre><code>{{.URLSnippet}}</code></pre>
+  <p class="hint">Use <code>raw_url</code> in <code>&lt;audio&gt;</code> tags and old Icecast players. Use <code>hls_url</code> in HLS players such as Safari, VLC and hls.js. The example uses <code>listenurl</code> when <code>raw_url</code> is missing, so it also works with a standard Icecast server.</p>
 
   <h3>Example response</h3>
   <pre><code>{{.SampleJSON}}</code></pre>
@@ -488,6 +498,25 @@ async function updateNowPlaying() {
 updateNowPlaying();
 setInterval(updateNowPlaying, 10000);`, data.JSONURL)
 
+	data.URLSnippet = fmt.Sprintf(`const STATUS_URL = %q;
+
+async function getStreamUrls() {
+  const res = await fetch(STATUS_URL);
+  const data = await res.json();
+  let source = data.icestats && data.icestats.source;
+  if (!source) return null;
+  if (Array.isArray(source)) source = source[0]; // or pick the mount you need
+  return {
+    rawUrl: source.raw_url || source.listenurl, // raw audio: <audio> tags and Icecast players
+    hlsUrl: source.hls_url,                    // HLS playlist: Safari, VLC and hls.js
+  };
+}
+
+getStreamUrls().then((urls) => {
+  if (!urls) return;
+  console.log('Raw audio:', urls.rawUrl, 'HLS:', urls.hlsUrl);
+});`, data.JSONURL)
+
 	data.SampleJSON = fmt.Sprintf(`{
   "icestats": {
     "server_id": "IceHLS %s",
@@ -497,13 +526,15 @@ setInterval(updateNowPlaying, 10000);`, data.JSONURL)
       "genre": "Jazz",
       "mount": "/stream",
       "listenurl": "%s/stream",
+      "raw_url": "%s/stream",
+      "hls_url": "%s/stream/index.m3u8",
       "listeners": 3,
       "bitrate": 128,
       "samplerate": 44100,
       "channels": 2
     }
   }
-}`, appVersion, base)
+}`, appVersion, base, base, base)
 
 	defaultMount := "/stream"
 	if len(data.Rows) > 0 {
