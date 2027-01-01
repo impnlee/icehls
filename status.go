@@ -378,6 +378,12 @@ func (s *Server) handleStatusPage(w http.ResponseWriter, r *http.Request) {
 	base := requestScheme(r) + "://" + r.Host
 	host := requestHostName(r)
 	snaps := s.mountSnapshotsWithListeners(now)
+	// When a trusted proxy does not send CF-IPCountry, the country comes from
+	// the IP lookup cache. This page shows only the country, not the other
+	// lookup fields.
+	s.cfgMu.RLock()
+	lookupCountry := s.cfg.ListenerLookup
+	s.cfgMu.RUnlock()
 	totalListeners, liveMounts := 0, 0
 	for _, snap := range snaps {
 		totalListeners += snap.Listeners
@@ -445,10 +451,14 @@ func (s *Server) handleStatusPage(w http.ResponseWriter, r *http.Request) {
 		}
 		data.Rows = append(data.Rows, row)
 		for _, l := range snap.ListenerDetails {
+			country := l.Country
+			if country == "" && lookupCountry {
+				country = s.geo.lookup(l.IP).country
+			}
 			data.ListenerRows = append(data.ListenerRows, statusListenerRow{
 				Mount:     snap.Path,
 				IP:        maskIP(l.IP),
-				Country:   l.Country,
+				Country:   country,
 				UserAgent: l.UserAgent,
 				Duration:  formatDuration(l.DurationSec),
 				Via:       l.Via,

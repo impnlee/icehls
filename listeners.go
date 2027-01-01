@@ -47,6 +47,9 @@ type listenerRecord struct {
 type ListenerSnapshot struct {
 	IP          string    `json:"ip"`
 	Country     string    `json:"country,omitempty"`
+	Region      string    `json:"region,omitempty"`
+	City        string    `json:"city,omitempty"`
+	ISP         string    `json:"isp,omitempty"`
 	UserAgent   string    `json:"user_agent,omitempty"`
 	DurationSec int64     `json:"duration_sec"`
 	Via         string    `json:"via,omitempty"`

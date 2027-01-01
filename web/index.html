@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1.9.1">
+<link rel="stylesheet" href="style.css?v=1.10.0">
 </head>
 <body>
 <header>
@@ -104,6 +104,14 @@
       </fieldset>
 
       <fieldset>
+        <legend>Listener details</legend>
+        <div class="checks">
+          <label class="check"><input type="checkbox" name="listener_lookup"> Look up listener IP location and ISP (admin page)</label>
+        </div>
+        <span class="hint">Uses ipwho.is (free, no API key). Results are cached for 24 hours. Private and loopback addresses are skipped. The public status page shows only the country from this lookup.</span>
+      </fieldset>
+
+      <fieldset>
         <legend>Mount points</legend>
         <div id="mountRows"></div>
         <button type="button" id="addMount" class="ghost">+ Add mount point</button>
@@ -152,7 +160,7 @@
   </div>
   <div id="listenersBody"></div>
 </dialog>
-<script src="hls.min.js?v=1.9.1"></script>
-<script src="app.js?v=1.9.1"></script>
+<script src="hls.min.js?v=1.10.0"></script>
+<script src="app.js?v=1.10.0"></script>
 </body>
 </html>

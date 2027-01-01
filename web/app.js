@@ -49,7 +49,7 @@ function copyButton(text) {
   return btn;
 }
 
-function urlRow(label, url) {
+function urlRow(label, url, hint) {
   const wrap = el('div', 'url-row');
   wrap.appendChild(el('div', 'url-label', label));
   const box = el('div', 'url-box');
@@ -58,6 +58,7 @@ function urlRow(label, url) {
   box.appendChild(code);
   box.appendChild(copyButton(url));
   wrap.appendChild(box);
+  if (hint) wrap.appendChild(el('div', 'hint url-hint', hint));
   return wrap;
 }
 
@@ -87,7 +88,7 @@ function renderListenersTable(list) {
   const table = el('table', 'listener-table');
   const thead = el('thead');
   const hr = el('tr');
-  for (const h of ['IP address', 'Country', 'User agent', 'Listening', 'Via']) {
+  for (const h of ['IP address', 'Location', 'ISP', 'User agent', 'Listening', 'Via']) {
     const th = el('th', null, h);
     th.scope = 'col';
     hr.appendChild(th);
@@ -103,9 +104,15 @@ function renderListenersTable(list) {
   for (const l of list) {
     const tr = el('tr');
     tr.appendChild(cell('IP address', 'mono', l.ip || '—'));
-    const country = cell('Country', null, fmtCountry(l.country));
-    if (l.country) country.title = l.country;
-    tr.appendChild(country);
+    const area = [l.city, l.region].filter(Boolean).join(', ');
+    const country = fmtCountry(l.country);
+    const locText = area ? (country !== '—' ? country + ' · ' + area : area) : country;
+    const loc = cell('Location', 'loc', locText);
+    if (l.country || area) loc.title = [l.country, l.region, l.city].filter(Boolean).join(' · ');
+    tr.appendChild(loc);
+    const isp = cell('ISP', 'isp', l.isp || '—');
+    if (l.isp) isp.title = l.isp;
+    tr.appendChild(isp);
     const ua = cell('User agent', 'ua', l.user_agent || '—');
     if (l.user_agent) ua.title = l.user_agent;
     tr.appendChild(ua);
@@ -278,7 +285,8 @@ function renderMounts(mounts) {
 
     if (m.stream_url) card.appendChild(urlRow('Audio stream (Icecast)', m.stream_url));
     card.appendChild(urlRow('HLS playlist', m.hls_url));
-    card.appendChild(urlRow('Encoder URL (Icecast push)', m.encoder_url));
+    card.appendChild(urlRow('Encoder URL (Icecast push)', m.encoder_url,
+      'Direct source address. The public proxy does not forward the source port. It works on the server PC or the local network; 127.0.0.1 also works on the server PC.'));
 
     if (m.active) {
       const playing = player.mount === m.path;
@@ -602,6 +610,7 @@ function fillForm(cfg) {
   form.playlist_size.value = cfg.hls ? cfg.hls.playlist_size : 10;
   form.update_check.checked = cfg.update_check !== false;
   form.auto_update.checked = !!cfg.auto_update;
+  form.listener_lookup.checked = cfg.listener_lookup !== false;
   $('#mountRows').replaceChildren();
   for (const m of cfg.mounts || []) addMountRow(m);
 }
@@ -647,6 +656,7 @@ async function saveConfig(ev) {
     mounts: mounts,
     update_check: form.update_check.checked,
     auto_update: form.auto_update.checked,
+    listener_lookup: form.listener_lookup.checked,
   };
   const btn = form.querySelector('button[type="submit"]');
   btn.disabled = true;

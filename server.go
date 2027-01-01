@@ -48,6 +48,7 @@ type Server struct {
 	startedAt time.Time
 
 	upd          *updater
+	geo          *geoResolver
 	underService bool
 	svc          service.Service
 	restarting   atomic.Bool
@@ -86,6 +87,7 @@ func NewServer(cfg *Config, cfgPath string, l *log.Logger) *Server {
 		stopCh:    make(chan struct{}),
 		startedAt: time.Now(),
 		upd:       newUpdater(l),
+		geo:       newGeoResolver(l),
 	}
 	for _, mc := range cfg.Mounts {
 		s.mounts[mc.Path] = newMount(mc, cfg.HLS)

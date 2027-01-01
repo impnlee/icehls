@@ -59,6 +59,55 @@ func requestHostName(r *http.Request) string {
 	return host
 }
 
+// isProxiedRequest reports whether the request came through a trusted proxy
+// that forwarded the client address or the original scheme.
+func (s *Server) isProxiedRequest(r *http.Request) bool {
+	if _, trusted := s.resolveClientIP(r); !trusted {
+		return false
+	}
+	return r.Header.Get("X-Forwarded-For") != "" ||
+		r.Header.Get("X-Real-IP") != "" ||
+		r.Header.Get("CF-Connecting-IP") != "" ||
+		r.Header.Get("X-Forwarded-Proto") != ""
+}
+
+// localSourceHost returns the address for the encoder that works on the server
+// PC or the local network. A public proxy normally forwards only the web port,
+// so its host name must not appear in the encoder URL.
+func localSourceHost(sourceListen string) string {
+	if host, _, err := net.SplitHostPort(sourceListen); err == nil {
+		host = strings.Trim(host, "[]")
+		if host != "" {
+			if ip := net.ParseIP(host); ip == nil {
+				return host // a host name such as localhost or a LAN name
+			} else if !ip.IsUnspecified() {
+				return host
+			}
+		}
+	}
+	// Prefer the private address of the default outbound route. This avoids
+	// virtual adapters (VPN, Docker, WSL) that also have private addresses.
+	if conn, err := net.Dial("udp", "8.8.8.8:80"); err == nil {
+		addr, ok := conn.LocalAddr().(*net.UDPAddr)
+		conn.Close()
+		if ok && addr.IP != nil && addr.IP.To4() != nil && addr.IP.IsPrivate() {
+			return addr.IP.String()
+		}
+	}
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok || ipNet.IP.IsLoopback() || ipNet.IP.To4() == nil {
+				continue
+			}
+			if ipNet.IP.IsPrivate() {
+				return ipNet.IP.String()
+			}
+		}
+	}
+	return "127.0.0.1"
+}
+
 func requestScheme(r *http.Request) string {
 	if r.TLS != nil {
 		return "https"
@@ -150,6 +199,20 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, m := range mounts {
 		snap := m.snapshotWithListeners(now)
+		// Location and ISP come from the IP lookup cache. This is the admin
+		// API only; the public status page never sees these fields.
+		if cfg.ListenerLookup {
+			for i := range snap.ListenerDetails {
+				l := &snap.ListenerDetails[i]
+				info := s.geo.lookup(l.IP)
+				if l.Country == "" {
+					l.Country = info.country
+				}
+				l.Region = info.region
+				l.City = info.city
+				l.ISP = info.isp
+			}
+		}
 		ms := mountStatus{
 			Path:            snap.Path,
 			Name:            snap.Name,
@@ -187,7 +250,11 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		ms.EncoderURL = fmt.Sprintf("icecast://source:%s@%s:%s/%s", pw, host, srcPort, name)
+		encoderHost := strings.Trim(host, "[]")
+		if s.isProxiedRequest(r) {
+			encoderHost = localSourceHost(cfg.SourceListen)
+		}
+		ms.EncoderURL = fmt.Sprintf("icecast://source:%s@%s/%s", pw, net.JoinHostPort(encoderHost, srcPort), name)
 		resp.Mounts = append(resp.Mounts, ms)
 	}
 	writeJSON(w, http.StatusOK, resp)

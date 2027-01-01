@@ -26,9 +26,12 @@ It does not transcode, so the CPU load stays low even with many listeners.
 - Icecast-compatible status endpoints: `/status-json.xsl`, `/status.xsl` and
   `/status`, with CORS headers for cross-domain pages.
 - Current listener details on the admin page and status page: IP address,
-  country, user agent, listening time, and HLS or raw source. On the admin
-  page, click the Listeners number on a live mount card to open the listener
-  overlay. The public status page masks the last part of each IP address.
+  country, user agent, listening time, and HLS or raw source. The admin page
+  also shows region, city and ISP from a free IP lookup service (ipwho.is).
+  On the admin page, click the Listeners number on a live mount card to open
+  the listener overlay. The public status page masks the last part of each IP
+  address and does not show region, city or ISP. If a proxy does not send a
+  country header, IceHLS fills the country from the IP lookup.
 - Trusted proxy headers: client IP and country come from Cloudflare (its ranges
   are built in), loopback (for a local tunnel), or configured
   `trusted_proxies`. Remote clients cannot fake them with headers.
@@ -128,6 +131,10 @@ ffmpeg -re -i input.mp3 -c:a aac -b:a 96k -content_type audio/aac \
 Station name and description come from the source headers `icy-name`,
 `icy-description`, `icy-genre` and `icy-url` (names with `ice-` also work).
 
+Behind a reverse proxy, connect the encoder to the source port directly (for
+example `127.0.0.1:8000` on the server PC). The proxy forwards the web port,
+not the source port. See **Local reverse proxy** below.
+
 ## Listen
 
 - Raw Icecast audio stream: `http://SERVER:8080/stream`. It sends the MP3 or
@@ -172,10 +179,18 @@ format and uptime.
 
 The admin page and the public status page also show current listeners: IP
 address, country, user agent, listening time, and whether they use HLS or the
-raw stream. The public status page masks the last part of each IP address;
-the admin page shows the full address. The client IP comes from
-`CF-Connecting-IP`, `X-Real-IP`, or the first untrusted `X-Forwarded-For`
-address. Country comes from `CF-IPCountry`.
+raw stream. The admin page also shows region, city and ISP. IceHLS looks up
+each new public IP address with ipwho.is (HTTPS, no API key) in the
+background and keeps the result for 24 hours. Private and loopback addresses
+are not looked up. Set `listener_lookup` to `false` (or clear **Look up
+listener IP location and ISP** in the Configuration tab) to turn the lookup
+off. The public status page masks the last part of each IP address and does
+not show region, city or ISP; the admin page shows the full address. The
+client IP comes from `CF-Connecting-IP`, `X-Real-IP`, or the first untrusted
+`X-Forwarded-For` address. Country comes from `CF-IPCountry` when a trusted
+proxy sends it. When that header is missing, IceHLS fills the country from
+the IP lookup (if `listener_lookup` is on) on the admin page and on the
+public status page.
 
 These headers are trusted only when the request comes directly from Cloudflare,
 loopback, or an address or CIDR range in `trusted_proxies`. Cloudflare's
@@ -241,6 +256,35 @@ from loopback. Add its address or CIDR range in the admin page's **Trusted
 proxies** tab, or in `trusted_proxies` in `icehls.json`. Without that, IceHLS
 ignores the headers and shows the proxy's connection IP.
 
+### Encoder and title updates through a proxy
+
+The proxy accepts HTTPS on port 443 and forwards it to the IceHLS web port.
+It does not forward the source port (`source_listen`, `8000` by default).
+Use these paths behind the proxy:
+
+- **Encoder (audio push):** connect to the IceHLS source port directly, for
+  example `icecast://source:PASSWORD@127.0.0.1:8000/stream` when the encoder
+  runs on the IceHLS server PC, or the server's LAN address with port `8000`
+  when the encoder runs on the same local network. Do not use the proxy
+  address with port `8000`; that port is closed on the proxy.
+- **Title updates (script or encoder metadata):** use the public HTTPS
+  address on port `443`:
+
+  ```sh
+  curl -u source:PASSWORD \
+    "https://stream.impnlee.com/admin/metadata?mount=/xfmnaga&mode=updinfo&song=Artist+-+Title"
+  ```
+
+  `/admin.cgi` works in the same way. A script on the server PC can also use
+  `http://127.0.0.1:8080/admin/metadata`.
+
+For the live server, `stream.impnlee.com` is a CNAME to `proxy.impnlee.com`.
+Only port `443` is open on the proxy. Listeners, HLS, the raw stream, status,
+the API, the admin page, and title updates all use
+`https://stream.impnlee.com` on port `443`. When the admin page is opened
+through a proxy, its encoder URL uses a direct local address for the source
+port instead of the proxy host.
+
 ## Song titles (metadata)
 
 Read the title in any Icecast client:
@@ -268,6 +312,8 @@ Icecast encoders normally send this request to the same port that they push
 audio to (`source_listen`, `8000` by default). IceHLS accepts it there too, as
 well as on the web port. `/admin/metadata`, `/admin/metadata.xsl`,
 `/admin/metadata.json` and the Shoutcast-style `/admin.cgi` path all work.
+Behind a TLS proxy, use `https://stream.impnlee.com/admin/metadata` on port
+`443` (see **Local reverse proxy**).
 
 `admin` and the mount's source password are both accepted. `artist` and
 `title` can be sent as separate fields, or `icy-title` instead of `song`. An
@@ -304,7 +350,8 @@ is dropped and does not keep listeners waiting.
     "playlist_size": 10
   },
   "update_check": true,
-  "auto_update": false
+  "auto_update": false,
+  "listener_lookup": true
 }
 ```
 
@@ -322,6 +369,11 @@ is dropped and does not keep listeners waiting.
   Cloudflare ranges and loopback are always trusted.
 - `auto_update`: install a newer release, replace the program file and
   restart the server without a click. Default `false`.
+- `listener_lookup`: look up each new listener IP address to show region,
+  city and ISP on the admin page, and to fill the country on the public status
+  page when no proxy country header is sent. Default `true`. Set it to `false`
+  to turn the lookup off; no listener IP address is then sent to the lookup
+  service.
 
 The admin page can change all of these. Open its **Configuration** or
 **Trusted proxies** tab, or go straight to `/admin/#trusted-proxies`. The file
@@ -333,8 +385,8 @@ The GitHub Actions workflow in `.github/workflows/release.yml` runs when you
 push a version tag:
 
 ```sh
-git tag v1.9.1
-git push origin v1.9.1
+git tag v1.10.0
+git push origin v1.10.0
 ```
 
 It builds and attaches one zip per target plus `checksums.txt`:

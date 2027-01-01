@@ -169,10 +169,11 @@ h2 { font-size: 16px; letter-spacing: 0.6px; text-transform: uppercase; color: v
 .listener-table tbody tr:last-child td { border-bottom: none; }
 .listener-table td { white-space: nowrap; }
 .listener-table td.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.listener-table td.loc, .listener-table td.isp { white-space: normal; min-width: 120px; max-width: 230px; overflow-wrap: anywhere; }
 .listener-table td.ua { white-space: normal; max-width: 420px; overflow-wrap: anywhere; }
 
 dialog.listeners-dialog {
-  width: min(900px, calc(100vw - 32px));
+  width: min(1040px, calc(100vw - 32px));
   max-height: calc(100vh - 32px);
   margin: auto;
   padding: 16px 18px 18px;
@@ -193,6 +194,7 @@ dialog.listeners-dialog.fallback { display: block; position: fixed; inset: 0; z-
 .dialog-sub { color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
 
 .url-row { margin-top: 8px; }
+.url-hint { margin-top: 4px; }
 .url-label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 3px; }
 .url-box {
   display: flex;
@@ -362,5 +364,5 @@ input:focus { outline: none; border-color: var(--accent); }
   .listener-table tbody tr:last-child { border-bottom: none; }
   .listener-table td { display: flex; gap: 8px; border: none; padding: 2px 0; white-space: normal; }
   .listener-table td::before { content: attr(data-label); flex: 0 0 78px; color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; padding-top: 1px; }
-  .listener-table td.ua { max-width: none; }
+  .listener-table td.ua, .listener-table td.loc, .listener-table td.isp { max-width: none; }
 }

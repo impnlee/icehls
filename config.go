@@ -36,6 +36,7 @@ type Config struct {
 	TrustedProxies []string      `json:"trusted_proxies,omitempty"` // extra IPs or CIDRs to trust; Cloudflare and loopback are built in
 	UpdateCheck    bool          `json:"update_check"`              // check GitHub for new versions
 	AutoUpdate     bool          `json:"auto_update"`               // install new versions and restart
+	ListenerLookup bool          `json:"listener_lookup"`           // look up listener IP location and ISP for the admin page
 }
 
 func DefaultConfig() *Config {
@@ -47,8 +48,9 @@ func DefaultConfig() *Config {
 		Mounts: []MountConfig{
 			{Path: "/stream", Name: "Main stream"},
 		},
-		HLS:         HLSConfig{SegmentDuration: 2, PlaylistSize: 10},
-		UpdateCheck: true,
+		HLS:            HLSConfig{SegmentDuration: 2, PlaylistSize: 10},
+		UpdateCheck:    true,
+		ListenerLookup: true,
 	}
 }
 
