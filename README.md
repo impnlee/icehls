@@ -21,7 +21,7 @@ It does not transcode, so the CPU load stays low even with many listeners.
 - AAC profile detection: Main, LC, SSR and LTP from the ADTS header, and
   HE-AAC (SBR) from the audio frames.
 - Icecast-compatible metadata: `icy-name` and other station headers from the
-  source, song titles via `/admin/metadata` or `/admin.cgi`, on the web port or
+  source, song titles via `/admin/metadata` or `/admin/cgi`, on the web port or
   the source port.
 - Icecast-compatible status endpoints: `/status-json.xsl`, `/status.xsl` and
   `/status`, with CORS headers for cross-domain pages.
@@ -202,6 +202,45 @@ adds no startup delay. Each extra segment stays in memory on the server; at a
 config files keep their saved `playlist_size`; set it to 10 in the admin page
 or in `icehls.json` to use the new default.
 
+## Local reverse proxy
+
+You can put a reverse proxy on the same PC in front of IceHLS. The proxy
+takes the public connection and passes it to IceHLS on `127.0.0.1:8080`.
+IceHLS trusts loopback by default, so it reads the real listener IP from the
+proxy headers with no extra setting.
+
+The proxy must set these headers on every request:
+
+- `X-Forwarded-For`: the real client IP. The proxy adds it at the end, for
+  example `X-Forwarded-For: $proxy_add_x_forwarded_for` (nginx) or
+  `X-Forwarded-For: {client_ip}` (Caddy). IceHLS reads from the right and
+  skips trusted addresses, so a client cannot fake its IP.
+- `X-Forwarded-Proto`: the original scheme, `http` or `https`. IceHLS uses it
+  to build the correct links in the status page.
+
+Optional: set `X-Real-IP` to the same client IP, or `CF-IPCountry` to a
+2-letter country code.
+
+Example for nginx:
+
+```nginx
+server {
+    listen 80;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+If the proxy runs on another PC or in a Docker container, it does not connect
+from loopback. Add its address or CIDR range in the admin page's **Trusted
+proxies** tab, or in `trusted_proxies` in `icehls.json`. Without that, IceHLS
+ignores the headers and shows the proxy's connection IP.
+
 ## Song titles (metadata)
 
 Read the title in any Icecast client:
@@ -294,8 +333,8 @@ The GitHub Actions workflow in `.github/workflows/release.yml` runs when you
 push a version tag:
 
 ```sh
-git tag v1.9.0
-git push origin v1.9.0
+git tag v1.9.1
+git push origin v1.9.1
 ```
 
 It builds and attaches one zip per target plus `checksums.txt`:
@@ -321,7 +360,7 @@ again and to install an update.
 - **Manual install:** click **Update now** in the admin page, or call:
 
 ```sh
-curl -u admin:PASSWORD -X POST http://SERVER:8080/api/update \
+curl -u admin:ASSWORD -X POST http://SERVER:8080/api/update \
   -H 'Content-Type: application/json' -d '{"action":"install"}'
 ```
 
