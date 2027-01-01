@@ -32,6 +32,7 @@ type mountStatus struct {
 	Genre           string             `json:"genre"`
 	URL             string             `json:"url"`
 	StreamURL       string             `json:"stream_url"`
+	RawURL          string             `json:"raw_url"`
 	HLSURL          string             `json:"hls_url"`
 	EncoderURL      string             `json:"encoder_url"`
 }
@@ -241,6 +242,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		name := strings.TrimPrefix(snap.Path, "/")
 		ms.StreamURL = hlsURLFor(r, snap.Path)
+		ms.RawURL = ms.StreamURL
 		ms.HLSURL = ms.StreamURL + "/index.m3u8"
 		pw := cfg.SourcePassword
 		// The mount password may override the global one; only the admin sees this.
@@ -277,6 +279,7 @@ type streamInfo struct {
 	Listeners   int    `json:"listeners"`
 	UptimeSec   int64  `json:"uptime_sec"`
 	StreamURL   string `json:"stream_url"`
+	RawURL      string `json:"raw_url"`
 	HLSURL      string `json:"hls_url"`
 }
 
@@ -322,6 +325,7 @@ func (s *Server) handleStreams(w http.ResponseWriter, r *http.Request) {
 			si.Description = snap.StationDesc
 		}
 		si.StreamURL = hlsURLFor(r, snap.Path)
+		si.RawURL = si.StreamURL
 		si.HLSURL = si.StreamURL + "/index.m3u8"
 		if snap.Active {
 			si.UptimeSec = int64(now.Sub(snap.StartedAt).Seconds())
