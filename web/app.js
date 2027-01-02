@@ -205,7 +205,7 @@ function mountsKey(mounts) {
     m.path, m.name || '', m.description || '', !!m.active, m.codec || '', m.profile || '',
     m.bitrate_kbps || 0, m.sample_rate || 0, m.channels || 0, m.source || '',
     m.listeners || 0, m.title || '', m.station_name || '', m.genre || '',
-    m.stream_url || '', m.hls_url || '', m.encoder_url || '', player.mount === m.path,
+    m.stream_url || '', m.raw_url || '', m.hls_url || '', m.encoder_url || '', player.mount === m.path,
   ]));
 }
 
@@ -283,8 +283,11 @@ function renderMounts(mounts) {
     }
     if (m.description) card.appendChild(el('div', 'hint', m.description));
 
-    if (m.stream_url) card.appendChild(urlRow('Audio stream (Icecast)', m.stream_url));
-    card.appendChild(urlRow('HLS playlist', m.hls_url));
+    const rawUrl = m.raw_url || m.stream_url;
+    if (rawUrl) card.appendChild(urlRow('Raw audio stream (Icecast)', rawUrl,
+      'Use in <audio> tags and old Icecast players. Opened in a browser, this URL shows the player page.'));
+    if (m.hls_url) card.appendChild(urlRow('HLS playlist', m.hls_url,
+      'Use in HLS players such as Safari, VLC and TiviMate.'));
     card.appendChild(urlRow('Encoder URL (Icecast push)', m.encoder_url,
       'Direct source address. The public proxy does not forward the source port. It works on the server PC or the local network; 127.0.0.1 also works on the server PC.'));
 
