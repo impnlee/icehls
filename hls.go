@@ -378,12 +378,7 @@ func (m *Mount) Feed(f AudioFrame) error {
 	m.rawRing.add(frame)
 	if len(m.rawSubs) > 0 {
 		for sub := range m.rawSubs {
-			select {
-			case sub.ch <- frame:
-			default:
-				delete(m.rawSubs, sub)
-				close(sub.ch)
-			}
+			sub.push(frame)
 		}
 	}
 
@@ -419,11 +414,16 @@ func (m *Mount) flushLocked() {
 func (m *Mount) trimLocked() {
 	changed := false
 	for len(m.segments) > m.playlistSize {
-		if m.segments[0].Discontinuity {
-			m.discSeq++
-		}
 		copy(m.segments, m.segments[1:])
 		m.segments = m.segments[:len(m.segments)-1]
+		changed = true
+	}
+	// A discontinuity segment at the front no longer needs a tag before it.
+	// Move its discontinuity into the sequence number so clients see a
+	// stable discontinuity sequence for that segment and the next timeline.
+	if len(m.segments) > 0 && m.segments[0].Discontinuity {
+		m.segments[0].Discontinuity = false
+		m.discSeq++
 		changed = true
 	}
 	if changed {
@@ -441,7 +441,11 @@ func (m *Mount) playlistLocked() []byte {
 	if len(m.segments) == 0 {
 		return nil
 	}
-	maxDur := 0.0
+	// TARGETDURATION must stay the same across playlist reloads. A segment
+	// can run one audio frame past the configured duration (up to 0.144 s
+	// for MP3), so include that headroom even when the window only holds a
+	// short partial segment after a source stop.
+	maxDur := m.segDuration + 0.15
 	for _, s := range m.segments {
 		if s.Duration > maxDur {
 			maxDur = s.Duration
@@ -469,6 +473,59 @@ func (m *Mount) playlistLocked() []byte {
 	}
 	m.plCache = []byte(b.String())
 	return m.plCache
+}
+
+// masterPlaylist renders a single-variant HLS master playlist. Clients can
+// read the codec and bandwidth from it before they load the media playlist.
+// It returns ok=false until the stream has a segment.
+func (m *Mount) masterPlaylist() ([]byte, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.active || m.codec == "" || len(m.segments) == 0 {
+		return nil, false
+	}
+	var totalBytes int64
+	var totalDur float64
+	peak := 0
+	for _, s := range m.segments {
+		if s.Duration <= 0 {
+			continue
+		}
+		br := int(float64(len(s.Data)) * 8 / s.Duration)
+		if br > peak {
+			peak = br
+		}
+		totalBytes += int64(len(s.Data))
+		totalDur += s.Duration
+	}
+	if peak <= 0 || totalDur <= 0 {
+		return nil, false
+	}
+	avg := int(float64(totalBytes) * 8 / totalDur)
+	peak = (peak + 999) / 1000 * 1000
+	avg = (avg + 999) / 1000 * 1000
+	var b strings.Builder
+	b.WriteString("#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-INDEPENDENT-SEGMENTS\n")
+	fmt.Fprintf(&b, "#EXT-X-STREAM-INF:BANDWIDTH=%d,AVERAGE-BANDWIDTH=%d,CODECS=\"%s\"\nindex.m3u8\n", peak, avg, hlsCodecString(m.codec, m.profile))
+	return []byte(b.String()), true
+}
+
+func hlsCodecString(codec, profile string) string {
+	if codec == "mp3" {
+		return "mp4a.40.34"
+	}
+	switch profile {
+	case "Main":
+		return "mp4a.40.1"
+	case "SSR":
+		return "mp4a.40.3"
+	case "LTP":
+		return "mp4a.40.4"
+	case "HE-AAC":
+		return "mp4a.40.5"
+	default:
+		return "mp4a.40.2"
+	}
 }
 
 // playlist returns the current playlist. When the source is live but no
