@@ -196,7 +196,7 @@ func SaveConfig(path string, cfg *Config) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".icehls-*.json")
+	tmp, err := os.CreateTemp(dir, ".impnlee-*.json")
 	if err != nil {
 		return err
 	}

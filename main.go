@@ -17,7 +17,7 @@ import (
 )
 
 // appVersion can be set at build time with -ldflags "-X main.appVersion=x.y.z".
-var appVersion = "1.12.0"
+var appVersion = "1.13.0"
 
 var logger = log.New(os.Stdout, "", log.LstdFlags)
 
@@ -78,7 +78,7 @@ func main() {
 
 	opts := parseFlags(args)
 	if opts.showVersion {
-		fmt.Println("icehls", appVersion)
+		fmt.Println("impnlee Streaming Server", appVersion)
 		return
 	}
 	if sub == "update" {
@@ -105,7 +105,7 @@ func main() {
 
 	svcConfig := &service.Config{
 		Name:        "icehls",
-		DisplayName: "IceHLS Streaming Server",
+		DisplayName: "impnlee Streaming Server",
 		Description: "Icecast-style audio source to HLS streaming server",
 		Arguments:   []string{"-config", configPath},
 	}
