@@ -614,6 +614,12 @@ function fillForm(cfg) {
   form.update_check.checked = cfg.update_check !== false;
   form.auto_update.checked = !!cfg.auto_update;
   form.listener_lookup.checked = cfg.listener_lookup !== false;
+  const tunein = cfg.tunein || {};
+  form.tunein_enabled.checked = !!tunein.enabled;
+  form.tunein_station_id.value = tunein.station_id || '';
+  form.tunein_partner_id.value = tunein.partner_id || '';
+  form.tunein_partner_key.value = tunein.partner_key || '';
+  form.tunein_mount.value = tunein.mount || '';
   $('#mountRows').replaceChildren();
   for (const m of cfg.mounts || []) addMountRow(m);
 }
@@ -660,6 +666,13 @@ async function saveConfig(ev) {
     update_check: form.update_check.checked,
     auto_update: form.auto_update.checked,
     listener_lookup: form.listener_lookup.checked,
+    tunein: {
+      enabled: form.tunein_enabled.checked,
+      station_id: form.tunein_station_id.value.trim(),
+      partner_id: form.tunein_partner_id.value.trim(),
+      partner_key: form.tunein_partner_key.value,
+      mount: form.tunein_mount.value.trim(),
+    },
   };
   const btn = form.querySelector('button[type="submit"]');
   btn.disabled = true;
