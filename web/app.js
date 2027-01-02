@@ -346,7 +346,7 @@ function renderUpdate(st) {
   install.classList.toggle('hidden', !st.update_available || st.installing);
   install.disabled = !!st.installing;
   if (st.installing || updateInstalling) {
-    title.textContent = 'Updating IceHLS…';
+    title.textContent = 'Updating impnlee Streaming Server…';
     detail.textContent = 'The server downloads the new version and restarts.';
     return;
   }
@@ -361,11 +361,11 @@ function renderUpdate(st) {
     return;
   }
   if (st.latest_version) {
-    title.textContent = 'IceHLS ' + st.current_version + ' is up to date';
+    title.textContent = 'impnlee Streaming Server ' + st.current_version + ' is up to date';
     detail.textContent = 'Latest release: ' + st.latest_version + '.';
     return;
   }
-  title.textContent = 'IceHLS ' + st.current_version;
+  title.textContent = 'impnlee Streaming Server ' + st.current_version;
   detail.textContent = st.check_enabled
     ? 'No update check has run yet.'
     : 'Automatic update check is off.';
@@ -399,7 +399,7 @@ async function installUpdate() {
   const btn = $('#updateInstall');
   const st = await api('/api/update').catch(() => null);
   const ver = st && st.latest_version ? ' ' + st.latest_version : '';
-  if (!window.confirm('Install IceHLS' + ver + ' now? The server restarts.')) return;
+  if (!window.confirm('Install impnlee Streaming Server' + ver + ' now? The server restarts.')) return;
   updateInstalling = true;
   btn.disabled = true;
   renderUpdate({ current_version: '?', installing: true });
@@ -430,7 +430,7 @@ async function serverStartId() {
   try {
     const res = await fetch('/healthz', { cache: 'no-store' });
     if (!res.ok) return null;
-    return res.headers.get('X-IceHLS-Start') || '';
+    return res.headers.get('X-Impnlee-Start') || '';
   } catch (_) {
     return null;
   }
