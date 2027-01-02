@@ -1,8 +1,9 @@
-# impnlee IceHLS Streaming Server
+# impnlee Streaming Server
 
-IceHLS is a small self-hosted streaming server written in Go. An encoder
-pushes MP3 or AAC (ADTS) audio to it with the Icecast source protocol. IceHLS
-cuts the audio into MPEG-TS segments and serves them as HLS to many listeners.
+impnlee Streaming Server is a small self-hosted streaming server written in Go.
+An encoder pushes MP3 or AAC (ADTS) audio to it with the Icecast source
+protocol. The server cuts the audio into MPEG-TS segments and serves them as
+HLS to many listeners.
 It does not transcode, so the CPU load stays low even with many listeners.
 
 ## Features
@@ -34,7 +35,7 @@ It does not transcode, so the CPU load stays low even with many listeners.
   On the admin page, click the Listeners number on a live mount card to open
   the listener overlay. The public status page masks the last part of each IP
   address and does not show region, city or ISP. If a proxy does not send a
-  country header, IceHLS fills the country from the IP lookup.
+  country header, the server fills the country from the IP lookup.
 - Trusted proxy headers: client IP and country come from Cloudflare (its ranges
   are built in), loopback (for a local tunnel), or configured
   `trusted_proxies`. Remote clients cannot fake them with headers.
@@ -155,7 +156,7 @@ not the source port. See **Local reverse proxy** below.
   status, API, HLS and raw stream paths, like an Icecast server. Encoders can
   send metadata updates there.
 - Browser player page: when a browser opens `http://SERVER:8080/stream` (a
-  page request with `Accept: text/html`), IceHLS serves a small player page
+  page request with `Accept: text/html`), the server serves a small player page
   instead of raw audio. `/stream/` works the same way. The page tries HLS
   first and switches to the raw audio stream on a fatal HLS error or after
   8 seconds without playback. `<audio>` elements, Icecast players and scripts
@@ -184,8 +185,9 @@ not the source port. See **Local reverse proxy** below.
 
 HLS listeners can use any player that supports HLS (Safari, hls.js, VLC, TiviMate,
 ...). The server sends `Access-Control-Allow-Origin: *` for HLS and status
-endpoints. The browser player page loads the bundled hls.js from
-`/admin/hls.min.js`.
+endpoints. The player page and playlists send `Vary: Accept`, so caches keep
+the HTML page and the playlist apart. The browser player page loads the
+bundled hls.js from `/admin/hls.min.js`.
 
 Latency: the server publishes a segment as soon as it is full, so the delay
 comes from the segment length and the player buffer. Most players start two
@@ -202,7 +204,7 @@ format and uptime.
 
 The admin page and the public status page also show current listeners: IP
 address, country, user agent, listening time, and whether they use HLS or the
-raw stream. The admin page also shows region, city and ISP. IceHLS looks up
+raw stream. The admin page also shows region, city and ISP. The server looks up
 each new public IP address with ipwho.is (HTTPS, no API key) in the
 background and keeps the result for 24 hours. Private and loopback addresses
 are not looked up. Set `listener_lookup` to `false` (or clear **Look up
@@ -211,7 +213,7 @@ off. The public status page masks the last part of each IP address and does
 not show region, city or ISP; the admin page shows the full address. The
 client IP comes from `CF-Connecting-IP`, `X-Real-IP`, or the first untrusted
 `X-Forwarded-For` address. Country comes from `CF-IPCountry` when a trusted
-proxy sends it. When that header is missing, IceHLS fills the country from
+proxy sends it. When that header is missing, the server fills the country from
 the IP lookup (if `listener_lookup` is on) on the admin page and on the
 public status page.
 
@@ -242,18 +244,18 @@ or in `icehls.json` to use the new default.
 
 ## Local reverse proxy
 
-You can put a reverse proxy on the same PC in front of IceHLS. The proxy
-takes the public connection and passes it to IceHLS on `127.0.0.1:8080`.
-IceHLS trusts loopback by default, so it reads the real listener IP from the
-proxy headers with no extra setting.
+You can put a reverse proxy on the same PC in front of impnlee Streaming
+Server. The proxy takes the public connection and passes it to the server on
+`127.0.0.1:8080`. The server trusts loopback by default, so it reads the real
+listener IP from the proxy headers with no extra setting.
 
 The proxy must set these headers on every request:
 
 - `X-Forwarded-For`: the real client IP. The proxy adds it at the end, for
   example `X-Forwarded-For: $proxy_add_x_forwarded_for` (nginx) or
-  `X-Forwarded-For: {client_ip}` (Caddy). IceHLS reads from the right and
+  `X-Forwarded-For: {client_ip}` (Caddy). The server reads from the right and
   skips trusted addresses, so a client cannot fake its IP.
-- `X-Forwarded-Proto`: the original scheme, `http` or `https`. IceHLS uses it
+- `X-Forwarded-Proto`: the original scheme, `http` or `https`. The server uses it
   to build the correct links in the status page.
 
 Optional: set `X-Real-IP` to the same client IP, or `CF-IPCountry` to a
@@ -276,18 +278,18 @@ server {
 
 If the proxy runs on another PC or in a Docker container, it does not connect
 from loopback. Add its address or CIDR range in the admin page's **Trusted
-proxies** tab, or in `trusted_proxies` in `icehls.json`. Without that, IceHLS
+proxies** tab, or in `trusted_proxies` in `icehls.json`. Without that, the server
 ignores the headers and shows the proxy's connection IP.
 
 ### Encoder and title updates through a proxy
 
-The proxy accepts HTTPS on port 443 and forwards it to the IceHLS web port.
+The proxy accepts HTTPS on port 443 and forwards it to the server web port.
 It does not forward the source port (`source_listen`, `8000` by default).
 Use these paths behind the proxy:
 
-- **Encoder (audio push):** connect to the IceHLS source port directly, for
+- **Encoder (audio push):** connect to the server source port directly, for
   example `icecast://source:PASSWORD@127.0.0.1:8000/stream` when the encoder
-  runs on the IceHLS server PC, or the server's LAN address with port `8000`
+  runs on the server PC, or the server's LAN address with port `8000`
   when the encoder runs on the same local network. Do not use the proxy
   address with port `8000`; that port is closed on the proxy.
 - **Title updates (script or encoder metadata):** use the public HTTPS
@@ -332,7 +334,7 @@ curl -u source:PASSWORD \
 ```
 
 Icecast encoders normally send this request to the same port that they push
-audio to (`source_listen`, `8000` by default). IceHLS accepts it there too, as
+audio to (`source_listen`, `8000` by default). The server accepts it there too, as
 well as on the web port. `/admin/metadata`, `/admin/metadata.xsl`,
 `/admin/metadata.json` and the Shoutcast-style `/admin.cgi` path all work.
 Behind a TLS proxy, use `https://stream.impnlee.com/admin/metadata` on port
@@ -408,8 +410,8 @@ The GitHub Actions workflow in `.github/workflows/release.yml` runs when you
 push a version tag:
 
 ```sh
-git tag v1.12.0
-git push origin v1.12.0
+git tag v1.13.0
+git push origin v1.13.0
 ```
 
 It builds and attaches one zip per target plus `checksums.txt`:
@@ -419,11 +421,11 @@ It builds and attaches one zip per target plus `checksums.txt`:
 - `icehls-darwin-amd64.zip`, `icehls-darwin-arm64.zip`
 
 The version tag (without the leading `v`) is written into the binary, so
-`icehls -version` matches the release.
+`icehls -version` prints `impnlee Streaming Server` and the release version.
 
 ## Updates
 
-IceHLS compares its own version with the latest GitHub release of
+The server compares its own version with the latest GitHub release of
 `impnlee/icehls`. The admin page shows the result and has buttons to check
 again and to install an update.
 
@@ -451,12 +453,12 @@ Click **Restart server** on the Streams tab of the admin page, or call:
 curl -u admin:PASSWORD -X POST http://SERVER:8080/api/restart
 ```
 
-The server stops, then starts again with the same config. Listeners and encoders disconnect for a few seconds and must reconnect. The config file is not changed. If IceHLS runs as a Windows service, it starts a helper (`icehls restart`) that stops and starts the service. In Docker, use `docker restart icehls` instead.
+The server stops, then starts again with the same config. Listeners and encoders disconnect for a few seconds and must reconnect. The config file is not changed. If the server runs as a Windows service, it starts a helper (`icehls restart`) that stops and starts the service. In Docker, use `docker restart icehls` instead.
 
 Notes: the config file is not changed by an update. On Linux and macOS the
 new binary is swapped in and the process restarts itself. On Windows the old
 `icehls.exe` is kept as `icehls.exe.old` and removed at the next start; when
-IceHLS runs as a Windows service, it starts a small helper (`icehls restart`)
+the server runs as a Windows service, it starts a small helper (`icehls restart`)
 that stops and starts the service, so the new version loads by itself. If the
 helper cannot start, restart the service by hand. In Docker, update the image
 instead and keep these options off. If
@@ -467,8 +469,8 @@ a clear error and nothing is changed.
 
 - Codecs: MP3 (MPEG 1/2/2.5 Layer III) and ADTS AAC. The ADTS header gives
   the AAC profile (Main, LC, SSR, LTP). HE-AAC (SBR) has no ADTS flag, so
-  IceHLS checks the first frames for SBR data and then reports the profile as
-  `HE-AAC`. This works for mono and stereo streams. Sample rate and channel
+  the server checks the first frames for SBR data and then reports the profile
+  as `HE-AAC`. This works for mono and stereo streams. Sample rate and channel
   count stay the core values from the ADTS header. Ogg, Opus and Vorbis sources
   are refused.
 - CPU and memory: frames are parsed and muxed once per source, not per
