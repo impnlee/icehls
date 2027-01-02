@@ -16,7 +16,7 @@ It does not transcode, so the CPU load stays low even with many listeners.
   Non-browser requests still get the raw audio stream.
 - Icecast-style raw audio relay at `/stream`: the original MP3 or ADTS AAC
   frames, for old players and `<audio>` tags. ICY metadata (`Icy-MetaData: 1`)
-  carries the song title. Each new listener gets a start burst of up to 4 s
+  carries the song title. Each new listener gets a start burst of up to 6 s
   (max 64 KB) of recent audio, like Icecast burst-on-connect, so mobile
   players start with a buffer. The bitrate is averaged over 3 s, so VBR
   encoders do not make status and headers jump.
@@ -144,11 +144,13 @@ not the source port. See **Local reverse proxy** below.
   ADTS AAC frames directly, like Icecast. Use it in `<audio>` tags and old
   Icecast players. Send `Icy-MetaData: 1` to get ICY metadata blocks with
   `StreamTitle` every 16000 audio bytes (`icy-metaint: 16000`).
-- A new raw listener first gets up to 4 s (max 64 KB) of recent audio in one
+- A new raw listener first gets up to 6 s (max 64 KB) of recent audio in one
   burst, then live audio. This adds start delay to the raw stream, but gives
   mobile devices a buffer against network jitter. A slow raw listener can
-  queue up to 192 frames (about 4 to 9 s); if it falls further behind, it is
-  dropped so it never blocks the source or other listeners.
+  queue up to 384 frames (about 9 to 12 s). If it falls further behind, the
+  oldest queued frames are dropped, so it stays connected and catches up
+  with live audio. Writing to a listener that stops reading fails after
+  about 30 s, so it never blocks the source or other listeners.
 - The source port (`source_listen`, `8000` by default) also serves the public
   status, API, HLS and raw stream paths, like an Icecast server. Encoders can
   send metadata updates there.
@@ -158,10 +160,15 @@ not the source port. See **Local reverse proxy** below.
   first and switches to the raw audio stream on a fatal HLS error or after
   8 seconds without playback. `<audio>` elements, Icecast players and scripts
   do not ask for `text/html`, so they still get the raw stream. Add `?raw=1`
-  to force the raw stream, even in a browser.
+  to force the raw stream, even in a browser. Opening `/stream/index.m3u8`
+  or `/stream/master.m3u8` in a browser also shows the player page; add
+  `?playlist=1` to show the playlist text.
 - HLS playlist: `http://SERVER:8080/stream/index.m3u8` and
   `http://SERVER:8080/hls/stream/index.m3u8`. Use the web port (`listen`)
   for listeners; the source port serves the same paths too.
+- HLS master playlist: `http://SERVER:8080/stream/master.m3u8`. It has one
+  variant and lists the codec and bandwidth for players that expect a
+  master playlist, such as TuneIn. `index.m3u8` remains the media playlist.
 - Stream URLs in JSON: `/status-json.xsl` sources have `listenurl` and
   `raw_url` (raw audio) and `hls_url` (HLS playlist). `/api/streams` entries
   and `/api/status` mounts have `stream_url` and `raw_url` (raw audio) and
@@ -401,8 +408,8 @@ The GitHub Actions workflow in `.github/workflows/release.yml` runs when you
 push a version tag:
 
 ```sh
-git tag v1.11.1
-git push origin v1.11.1
+git tag v1.12.0
+git push origin v1.12.0
 ```
 
 It builds and attaches one zip per target plus `checksums.txt`:
@@ -468,7 +475,8 @@ a clear error and nothing is changed.
   listener. The muxer reuses its buffers, so steady-state muxing allocates no
   memory per packet. Segment data is shared between listeners. The raw start
   burst keeps at most 64 KB of recent audio per live mount; each raw listener
-  has a small frame queue (about 6 KB at most).
+  has a fixed queue of 384 frames (about 35 to 160 KB at 64 to 128 kbps,
+  depending on the codec).
 - The admin preview player uses [hls.js](https://github.com/video-dev/hls.js)
   1.5.20 (Apache-2.0). If `web/hls.min.js` is not present at build time, the
   page loads it from jsDelivr.
