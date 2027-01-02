@@ -136,8 +136,8 @@ func (s *Server) handleStatusJSON(w http.ResponseWriter, r *http.Request) {
 		"listener_peak":        int(s.peakListeners.Load()),
 		"listeners":            totalListeners,
 		"location":             "",
-		"server_id":            "IceHLS/" + appVersion,
-		"server_name":          "IceHLS Streaming Server",
+		"server_id":            "impnlee Streaming Server/" + appVersion,
+		"server_name":          "impnlee Streaming Server",
 		"server_start":         s.startedAt.Format(time.RFC1123Z),
 		"server_start_iso8601": s.startedAt.Format(time.RFC3339),
 		"sources":              liveMounts,
@@ -214,7 +214,7 @@ var statusPageTmpl = template.Must(template.New("status").Parse(`<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="15">
-<title>impnlee IceHLS Streaming Server — Status</title>
+<title>impnlee Streaming Server — Status</title>
 <link rel="icon" type="image/x-icon" href="https://impnlee.com/assets/favicon.ico">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -265,7 +265,7 @@ var statusPageTmpl = template.Must(template.New("status").Parse(`<!doctype html>
       <img class="brand-mark" src="https://impnlee.com/assets/mark.webp" alt="" width="720" height="519" onerror="this.style.display='none'">
       <span class="brand-word">impnlee</span>
     </a>
-    <span class="brand-title">IceHLS Streaming Server</span>
+    <span class="brand-title">Streaming Server</span>
   </h1>
   <p class="sub">Server started {{.ServerStart}} &middot; <a href="{{.AdminURL}}">Admin page</a> &middot; This page refreshes every 15 seconds.</p>
 
@@ -414,8 +414,8 @@ func (s *Server) handleStatusPage(w http.ResponseWriter, r *http.Request) {
 	}
 	data := statusPageData{
 		ServerStart:    s.startedAt.Format(time.RFC1123Z),
-		ServerID:       "IceHLS/" + appVersion,
-		ServerName:     "impnlee IceHLS Streaming Server",
+		ServerID:       "impnlee Streaming Server/" + appVersion,
+		ServerName:     "impnlee Streaming Server",
 		Host:           host,
 		Admin:          "admin@" + host,
 		ServerUptime:   formatDuration(uptimeSec),
@@ -519,7 +519,7 @@ getStreamUrls().then((urls) => {
 
 	data.SampleJSON = fmt.Sprintf(`{
   "icestats": {
-    "server_id": "IceHLS %s",
+    "server_id": "impnlee Streaming Server %s",
     "source": {
       "server_name": "Your station name",
       "title": "Artist - Song title",

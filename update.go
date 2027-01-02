@@ -76,10 +76,10 @@ func newUpdater(l *log.Logger) *updater {
 	return &updater{log: l, client: &http.Client{Timeout: 2 * time.Minute}}
 }
 
-// updateAPIBase returns the GitHub API base URL. ICEHLS_UPDATE_API can point
+// updateAPIBase returns the GitHub API base URL. IMPNLEE_UPDATE_API can point
 // it at a mirror or a test server.
 func updateAPIBase() string {
-	if b := strings.TrimSpace(os.Getenv("ICEHLS_UPDATE_API")); b != "" {
+	if b := strings.TrimSpace(os.Getenv("IMPNLEE_UPDATE_API")); b != "" {
 		return strings.TrimRight(b, "/")
 	}
 	return defaultUpdateAPI
@@ -147,7 +147,7 @@ func (u *updater) fetchLatest(ctx context.Context) (*releaseInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "IceHLS/"+appVersion)
+	req.Header.Set("User-Agent", "impnlee Streaming Server/"+appVersion)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := u.client.Do(req)
 	if err != nil {
@@ -297,7 +297,7 @@ func (u *updater) download(ctx context.Context, url string, limit int64) ([]byte
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "IceHLS/"+appVersion)
+	req.Header.Set("User-Agent", "impnlee Streaming Server/"+appVersion)
 	resp, err := u.client.Do(req)
 	if err != nil {
 		return nil, err
@@ -372,7 +372,7 @@ func executablePath() (string, error) {
 
 func writeUpdateTemp(exe string, bin []byte) (string, error) {
 	dir := filepath.Dir(exe)
-	f, err := os.CreateTemp(dir, ".icehls-update-*")
+	f, err := os.CreateTemp(dir, ".impnlee-update-*")
 	if err != nil {
 		return "", fmt.Errorf("cannot write next to %s: %w", exe, err)
 	}
@@ -397,8 +397,8 @@ func writeUpdateTemp(exe string, bin []byte) (string, error) {
 	return name, nil
 }
 
-// runCLIUpdate implements "icehls update": check GitHub and install a newer
-// release over the current executable.
+// runCLIUpdate implements the "update" subcommand: check GitHub and install a
+// newer release over the current executable.
 func runCLIUpdate() int {
 	u := newUpdater(logger)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
@@ -409,11 +409,11 @@ func runCLIUpdate() int {
 		return 1
 	}
 	if !isNewerVersion(rel.TagName, appVersion) {
-		fmt.Printf("IceHLS %s is up to date (latest release %s)\n", appVersion, rel.TagName)
+		fmt.Printf("impnlee Streaming Server %s is up to date (latest release %s)\n", appVersion, rel.TagName)
 		return 0
 	}
 	version := strings.TrimPrefix(rel.TagName, "v")
-	fmt.Printf("Updating IceHLS %s to %s ...\n", appVersion, version)
+	fmt.Printf("Updating impnlee Streaming Server %s to %s ...\n", appVersion, version)
 	exe, err := u.install(ctx, rel)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "update failed:", err)
@@ -514,7 +514,7 @@ func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	rel := s.upd.latestRelease()
 	if rel == nil || !isNewerVersion(rel.TagName, appVersion) {
-		writeJSONError(w, http.StatusConflict, "IceHLS is already up to date")
+		writeJSONError(w, http.StatusConflict, "impnlee Streaming Server is already up to date")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
@@ -525,11 +525,11 @@ func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	version := strings.TrimPrefix(rel.TagName, "v")
-	s.log.Printf("updated IceHLS to %s (%s)", version, exe)
+	s.log.Printf("updated impnlee Streaming Server to %s (%s)", version, exe)
 	s.startRestart(w,
 		"Update installed. The server restarts now.",
-		"Update installed. The IceHLS Windows service restarts now.",
-		"Update installed, but IceHLS could not restart the Windows service automatically. Restart the IceHLS Windows service by hand to use version "+version+".",
+		"Update installed. The impnlee Streaming Server Windows service restarts now.",
+		"Update installed, but impnlee Streaming Server could not restart the Windows service automatically. Restart the impnlee Streaming Server Windows service by hand to use version "+version+".",
 		map[string]any{"version": version})
 }
 
@@ -547,7 +547,7 @@ func (s *Server) installUpdateNow() {
 		return
 	}
 	version := strings.TrimPrefix(rel.TagName, "v")
-	s.log.Printf("updated IceHLS to %s (%s)", version, exe)
+	s.log.Printf("updated impnlee Streaming Server to %s (%s)", version, exe)
 	if s.windowsServiceMode() {
 		s.restartWindowsService()
 		return
@@ -558,19 +558,19 @@ func (s *Server) installUpdateNow() {
 	}()
 }
 
-// windowsServiceMode reports whether IceHLS runs as a Windows service.
+// windowsServiceMode reports whether impnlee Streaming Server runs as a Windows service.
 func (s *Server) windowsServiceMode() bool {
 	return runtime.GOOS == "windows" && s.underService
 }
 
-// restartWindowsService starts a helper that stops and starts the IceHLS
-// Windows service. A service process exits when Windows stops it, so it cannot
+// restartWindowsService starts a helper that stops and starts the impnlee
+// Streaming Server Windows service. A service process exits when Windows stops it, so it cannot
 // start itself again. It returns false and logs the manual restart instruction
 // when the helper cannot start. It never starts a new process outside the
 // service manager.
 func (s *Server) restartWindowsService() bool {
 	fail := func(err error) bool {
-		s.log.Printf("automatic service restart failed: %v. Restart the IceHLS Windows service by hand.", err)
+		s.log.Printf("automatic service restart failed: %v. Restart the impnlee Streaming Server Windows service by hand.", err)
 		return false
 	}
 	if s.svc == nil {
@@ -581,7 +581,7 @@ func (s *Server) restartWindowsService() bool {
 		return fail(fmt.Errorf("cannot read the service state: %w", err))
 	}
 	if st != service.StatusRunning {
-		return fail(errors.New("the IceHLS service is not running"))
+		return fail(errors.New("the impnlee Streaming Server service is not running"))
 	}
 	exe, err := executablePath()
 	if err != nil {
@@ -590,7 +590,7 @@ func (s *Server) restartWindowsService() bool {
 	if err := startRestartHelper(exe); err != nil {
 		return fail(fmt.Errorf("cannot start the restart helper: %w", err))
 	}
-	s.log.Printf("restarting the IceHLS Windows service")
+	s.log.Printf("restarting the impnlee Streaming Server Windows service")
 	return true
 }
 
@@ -630,8 +630,8 @@ func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
 	s.log.Printf("restart requested by %s", s.clientIP(r))
 	s.startRestart(w,
 		"Restarting the server now.",
-		"The IceHLS Windows service restarts now.",
-		"IceHLS could not restart the Windows service automatically. Restart the IceHLS Windows service by hand.",
+		"The impnlee Streaming Server Windows service restarts now.",
+		"impnlee Streaming Server could not restart the Windows service automatically. Restart the impnlee Streaming Server Windows service by hand.",
 		nil)
 }
 
@@ -649,7 +649,7 @@ func (s *Server) restartServer() {
 	s.log.Printf("restarting the server")
 	s.Shutdown(3 * time.Second)
 	if err := restartProcess(exe, os.Args); err != nil {
-		s.log.Printf("restart failed: %v. Start IceHLS again.", err)
+		s.log.Printf("restart failed: %v. Start impnlee Streaming Server again.", err)
 		os.Exit(1)
 	}
 }
