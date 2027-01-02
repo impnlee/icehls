@@ -49,10 +49,10 @@ type geoResolver struct {
 	queue   chan string
 }
 
-// geoAPIBase returns the IP lookup base URL. ICEHLS_GEO_API can point it at a
+// geoAPIBase returns the IP lookup base URL. IMPNLEE_GEO_API can point it at a
 // mirror or a test server.
 func geoAPIBase() string {
-	if b := strings.TrimRight(strings.TrimSpace(os.Getenv("ICEHLS_GEO_API")), "/"); b != "" {
+	if b := strings.TrimRight(strings.TrimSpace(os.Getenv("IMPNLEE_GEO_API")), "/"); b != "" {
 		return b
 	}
 	return defaultGeoAPI
@@ -166,7 +166,7 @@ func (g *geoResolver) fetch(ip string) geoInfo {
 	if err != nil {
 		return geoInfo{}
 	}
-	req.Header.Set("User-Agent", "IceHLS/"+appVersion)
+	req.Header.Set("User-Agent", "impnlee Streaming Server/"+appVersion)
 	req.Header.Set("Accept", "application/json")
 	resp, err := g.client.Do(req)
 	if err != nil {

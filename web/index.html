@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>impnlee IceHLS Streaming Server — Admin</title>
+<title>impnlee Streaming Server — Admin</title>
 <link rel="icon" type="image/x-icon" href="https://impnlee.com/assets/favicon.ico">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1.12.0">
+<link rel="stylesheet" href="style.css?v=1.13.0">
 </head>
 <body>
 <header>
@@ -17,7 +17,7 @@
       <img class="brand-mark" src="https://impnlee.com/assets/mark.webp" alt="" width="720" height="519" onerror="this.style.display='none'">
       <span class="brand-word">impnlee</span>
     </a>
-    <span class="brand-title"><span class="dot" id="liveDot"></span>IceHLS Streaming Server</span>
+    <span class="brand-title"><span class="dot" id="liveDot"></span>Streaming Server</span>
     <small id="version"></small>
   </div>
   <div class="sub">Icecast source push &rarr; HLS</div>
@@ -123,7 +123,7 @@
           <label class="check"><input type="checkbox" name="update_check"> Check GitHub for new versions</label>
           <label class="check"><input type="checkbox" name="auto_update"> Install new versions automatically</label>
         </div>
-        <span class="hint">An update replaces the IceHLS program file and restarts the server. The config file is kept. If you use Docker, update the image instead and turn these options off.</span>
+        <span class="hint">An update replaces the server program file and restarts the server. The config file is kept. If you use Docker, update the image instead and turn these options off.</span>
       </fieldset>
     </div>
 
@@ -160,7 +160,7 @@
   </div>
   <div id="listenersBody"></div>
 </dialog>
-<script src="hls.min.js?v=1.12.0"></script>
-<script src="app.js?v=1.12.0"></script>
+<script src="hls.min.js?v=1.13.0"></script>
+<script src="app.js?v=1.13.0"></script>
 </body>
 </html>

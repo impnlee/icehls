@@ -1,7 +1,7 @@
-# IceHLS benchmark
+# impnlee Streaming Server benchmark
 
-Two small tools measure CPU, memory and bandwidth of the IceHLS server under
-many simulated HLS listeners.
+Two small tools measure CPU, memory and bandwidth of the impnlee Streaming
+Server under many simulated HLS listeners.
 
 - `loadgen.go` is a Go HLS listener simulator. Each listener uses its own
   `127.x.y.z` loopback IP, polls the playlist, and fetches new segments at the

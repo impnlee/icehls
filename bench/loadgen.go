@@ -1,6 +1,6 @@
 //go:build ignore
 
-// loadgen simulates many HLS listeners against an IceHLS server.
+// loadgen simulates many HLS listeners against an impnlee Streaming Server.
 // Run: go run bench/loadgen.go -base http://127.0.0.1:18080 -mount stream -listeners 200 -duration 60s
 package main
 
@@ -181,10 +181,10 @@ func main() {
 	wg.Wait()
 
 	sum := summary{
-		Listeners:  *listeners,
+		Listeners:   *listeners,
 		DurationSec: duration.Seconds(),
-		ElapsedSec: elapsed.Seconds(),
-		Statuses:   map[string]int64{},
+		ElapsedSec:  elapsed.Seconds(),
+		Statuses:    map[string]int64{},
 	}
 	for i := range results {
 		r := &results[i]

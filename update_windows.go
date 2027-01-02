@@ -39,7 +39,7 @@ func restartProcess(exePath string, args []string) error {
 }
 
 // startRestartHelper starts a detached copy of the new binary with the
-// "restart" subcommand. That copy stops the IceHLS service, waits until
+// "restart" subcommand. That copy stops the impnlee Streaming Server service, waits until
 // Windows reports the service stopped, and starts it again. A service process
 // cannot do this itself because it exits when the service stops.
 func startRestartHelper(exe string) error {

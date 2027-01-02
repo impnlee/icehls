@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run one IceHLS benchmark: 1-minute FFmpeg MP3 push + many HLS listeners.
+"""Run one impnlee Streaming Server benchmark: 1-minute FFmpeg MP3 push + many HLS listeners.
 
 Measures the server process CPU (from /proc/<pid>/stat), memory (RSS samples
 and peak RSS from /proc/<pid>/status) and bytes delivered.
