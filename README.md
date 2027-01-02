@@ -13,8 +13,7 @@ It does not transcode, so the CPU load stays low even with many listeners.
   in memory, so each listener costs almost no CPU.
 - Browser player page on mount URLs (`/stream`): tries HLS first and falls
   back to raw audio on a fatal HLS error or after 8 seconds without playback.
-  Non-browser requests still get the raw audio stream. Add `?raw=1` to force
-  the raw stream, even in a browser.
+  Non-browser requests still get the raw audio stream.
 - Icecast-style raw audio relay at `/stream`: the original MP3 or ADTS AAC
   frames, for old players and `<audio>` tags. ICY metadata (`Icy-MetaData: 1`)
   carries the song title. Each new listener gets a start burst of up to 4 s
@@ -25,7 +24,7 @@ It does not transcode, so the CPU load stays low even with many listeners.
 - AAC profile detection: Main, LC, SSR and LTP from the ADTS header, and
   HE-AAC (SBR) from the audio frames.
 - Icecast-compatible metadata: `icy-name` and other station headers from the
-  source, song titles via `/admin/metadata` or `/admin/cgi`, on the web port or
+  source, song titles via `/admin/metadata` or `/admin.cgi`, on the web port or
   the source port.
 - Icecast-compatible status endpoints: `/status-json.xsl`, `/status.xsl` and
   `/status`, with CORS headers for cross-domain pages.
