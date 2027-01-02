@@ -108,7 +108,7 @@ func (s *Server) Serve() error {
 	if err := s.startListeners(listen, sourceListen); err != nil {
 		return err
 	}
-	s.log.Printf("IceHLS %s started: web+HLS on %s, Icecast source on %s", appVersion, s.httpLn.Addr(), s.sourceLn.Addr())
+	s.log.Printf("impnlee Streaming Server %s started: web+HLS on %s, Icecast source on %s", appVersion, s.httpLn.Addr(), s.sourceLn.Addr())
 
 	s.wg.Add(1)
 	go func() {
@@ -354,7 +354,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		// The start time lets the admin page tell when a restart is done.
-		w.Header().Set("X-IceHLS-Start", strconv.FormatInt(s.startedAt.UnixNano(), 10))
+		w.Header().Set("X-Impnlee-Start", strconv.FormatInt(s.startedAt.UnixNano(), 10))
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Write([]byte("ok\n"))
 	})
@@ -473,6 +473,9 @@ func (s *Server) serveHLS(w http.ResponseWriter, r *http.Request, mountName, fil
 	if m == nil {
 		http.NotFound(w, r)
 		return
+	}
+	if file == "master.m3u8" || file == "index.m3u8" {
+		w.Header().Set("Vary", "Accept")
 	}
 
 	switch {
