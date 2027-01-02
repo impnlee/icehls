@@ -474,6 +474,7 @@ func (s *Server) handlePlayerPage(w http.ResponseWriter, r *http.Request, m *Mou
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Vary", "Accept")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if r.Method == http.MethodHead {
