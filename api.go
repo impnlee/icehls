@@ -143,7 +143,7 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.checkAdmin(r) {
-		w.Header().Set("WWW-Authenticate", `Basic realm="IceHLS Admin", charset="UTF-8"`)
+		w.Header().Set("WWW-Authenticate", `Basic realm="impnlee Streaming Server Admin", charset="UTF-8"`)
 		writeJSONError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}

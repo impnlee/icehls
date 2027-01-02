@@ -50,6 +50,11 @@ const (
 	// Encoder bitrate often changes from frame to frame (VBR). A steady
 	// average keeps player buffer estimates and status output stable.
 	bitrateWindow = 3.0 // seconds
+
+	// segmentGracePeriod keeps trimmed segments available for a short time.
+	// A player with a just-fetched playlist can still request the old first
+	// segment after the next segment moves the playlist window.
+	segmentGracePeriod = 5 * time.Second
 )
 
 // PTS of the first frame after a source connects (10 seconds).
@@ -81,6 +86,7 @@ type Mount struct {
 	metaBlock    atomic.Value // []byte; cached ICY metadata block for the title
 
 	segments    []Segment
+	trimmed     []trimmedSegment
 	nextSeq     uint64
 	discSeq     uint64
 	pendingDisc bool
@@ -411,9 +417,25 @@ func (m *Mount) flushLocked() {
 	m.broadcastLocked()
 }
 
+type trimmedSegment struct {
+	seg       Segment
+	expiresAt time.Time
+}
+
+func (m *Mount) pruneTrimmedLocked(now time.Time) {
+	for len(m.trimmed) > 0 && !now.Before(m.trimmed[0].expiresAt) {
+		m.trimmed[0] = trimmedSegment{}
+		m.trimmed = m.trimmed[1:]
+	}
+}
+
 func (m *Mount) trimLocked() {
 	changed := false
+	now := time.Now()
+	m.pruneTrimmedLocked(now)
 	for len(m.segments) > m.playlistSize {
+		old := m.segments[0]
+		m.trimmed = append(m.trimmed, trimmedSegment{seg: old, expiresAt: now.Add(segmentGracePeriod)})
 		copy(m.segments, m.segments[1:])
 		m.segments = m.segments[:len(m.segments)-1]
 		changed = true
@@ -568,9 +590,16 @@ func (m *Mount) playlist(ctx context.Context, wait time.Duration) ([]byte, bool)
 func (m *Mount) segment(name string) (*Segment, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pruneTrimmedLocked(time.Now())
 	for i := range m.segments {
 		if m.segments[i].Name == name {
 			s := m.segments[i]
+			return &s, true
+		}
+	}
+	for i := range m.trimmed {
+		if m.trimmed[i].seg.Name == name {
+			s := m.trimmed[i].seg
 			return &s, true
 		}
 	}
