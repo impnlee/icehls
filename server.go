@@ -474,7 +474,6 @@ func (s *Server) serveHLS(w http.ResponseWriter, r *http.Request, mountName, fil
 		http.NotFound(w, r)
 		return
 	}
-	m.touchHLS(s.listenerIdentityFromRequest(r))
 
 	switch {
 	case file == "index.m3u8":
@@ -485,6 +484,7 @@ func (s *Server) serveHLS(w http.ResponseWriter, r *http.Request, mountName, fil
 			http.Error(w, "stream is not live", http.StatusServiceUnavailable)
 			return
 		}
+		m.touchHLS(s.listenerIdentityFromRequest(r))
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 		w.Header().Set("Cache-Control", "no-cache, no-store")
 		w.Header().Set("Content-Length", strconv.Itoa(len(pl)))
@@ -500,6 +500,7 @@ func (s *Server) serveHLS(w http.ResponseWriter, r *http.Request, mountName, fil
 			http.NotFound(w, r)
 			return
 		}
+		m.touchHLS(s.listenerIdentityFromRequest(r))
 		w.Header().Set("Content-Type", "video/mp2t")
 		w.Header().Set("Cache-Control", "public, max-age=30")
 		w.Header().Set("Content-Length", strconv.Itoa(len(seg.Data)))
