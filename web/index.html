@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1.13.0">
+<link rel="stylesheet" href="style.css?v=1.14.0">
 </head>
 <body>
 <header>
@@ -112,6 +112,31 @@
       </fieldset>
 
       <fieldset>
+        <legend>TuneIn now playing</legend>
+        <div class="checks">
+          <label class="check"><input type="checkbox" name="tunein_enabled"> Send live song titles to TuneIn</label>
+        </div>
+        <div class="form-grid">
+          <label>TuneIn station ID
+            <input name="tunein_station_id" placeholder="s123456">
+            <span class="hint">Starts with s. Find it in your TuneIn station URL.</span>
+          </label>
+          <label>Partner ID
+            <input name="tunein_partner_id" placeholder="Partner ID from TuneIn">
+          </label>
+          <label>Partner key
+            <input name="tunein_partner_key" type="password" placeholder="Partner key from TuneIn">
+            <span class="hint">Stored in icehls.json. Keep it private.</span>
+          </label>
+          <label>Mount point (optional)
+            <input name="tunein_mount" placeholder="/xfmnaga">
+            <span class="hint">Leave empty to use the only live mount.</span>
+          </label>
+        </div>
+        <span class="hint">The server splits "Artist - Title" at the first " - " and sends the artist and title. It updates TuneIn only when the song title changes.</span>
+      </fieldset>
+
+      <fieldset>
         <legend>Mount points</legend>
         <div id="mountRows"></div>
         <button type="button" id="addMount" class="ghost">+ Add mount point</button>
@@ -160,7 +185,7 @@
   </div>
   <div id="listenersBody"></div>
 </dialog>
-<script src="hls.min.js?v=1.13.0"></script>
-<script src="app.js?v=1.13.0"></script>
+<script src="hls.min.js?v=1.14.0"></script>
+<script src="app.js?v=1.14.0"></script>
 </body>
 </html>

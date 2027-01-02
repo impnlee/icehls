@@ -353,6 +353,35 @@ at the next metadata block, and it shows in `/status-json.xsl` and
 A source that stops sending audio for 30 s is disconnected, so a dead encoder
 is dropped and does not keep listeners waiting.
 
+### TuneIn now playing
+
+The server can send the current song to TuneIn with the TuneIn AIR API
+(`http://air.radiotime.com/Playing.ashx`). TuneIn then shows live song titles
+and playlist history.
+
+Enter your TuneIn station ID (with the `s`), partner ID and partner key in
+the admin page's **Configuration** tab under **TuneIn now playing**, or in
+`icehls.json`:
+
+```json
+"tunein": {
+  "enabled": true,
+  "station_id": "s123456",
+  "partner_id": "your-partner-id",
+  "partner_key": "your-partner-key",
+  "mount": "/xfmnaga"
+}
+```
+
+The server sends an update when the song title changes, from
+`/admin/metadata` or from the `icy-title` header of a new source. It splits
+the song at the first ` - ` into artist and title. It marks a title as sent
+only after a successful request, tries once more after a failed request, and
+keeps a small gap between requests, as TuneIn asks. Leave
+`mount` empty to use the only live mount. TuneIn does not update its station
+page in real time; changes can take up to a day to appear. Keep the partner
+key private: `icehls.json` is written with mode 0600. Do not commit it.
+
 ## Configuration
 
 `icehls.json` is created on first start:
@@ -376,7 +405,14 @@ is dropped and does not keep listeners waiting.
   },
   "update_check": true,
   "auto_update": false,
-  "listener_lookup": true
+  "listener_lookup": true,
+  "tunein": {
+    "enabled": false,
+    "station_id": "",
+    "partner_id": "",
+    "partner_key": "",
+    "mount": ""
+  }
 }
 ```
 
@@ -399,6 +435,9 @@ is dropped and does not keep listeners waiting.
   page when no proxy country header is sent. Default `true`. Set it to `false`
   to turn the lookup off; no listener IP address is then sent to the lookup
   service.
+- `tunein`: optional TuneIn now playing settings. `enabled` turns updates on.
+  `station_id` starts with `s`. `partner_id` and `partner_key` come from
+  TuneIn. `mount` is optional; empty means the only live mount.
 
 The admin page can change all of these. Open its **Configuration** or
 **Trusted proxies** tab, or go straight to `/admin/#trusted-proxies`. The file
@@ -410,8 +449,8 @@ The GitHub Actions workflow in `.github/workflows/release.yml` runs when you
 push a version tag:
 
 ```sh
-git tag v1.13.0
-git push origin v1.13.0
+git tag v1.14.0
+git push origin v1.14.0
 ```
 
 It builds and attaches one zip per target plus `checksums.txt`:
