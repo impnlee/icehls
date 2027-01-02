@@ -49,6 +49,7 @@ type Server struct {
 
 	upd          *updater
 	geo          *geoResolver
+	tunein       *tuneInNotifier
 	underService bool
 	svc          service.Service
 	restarting   atomic.Bool
@@ -88,6 +89,7 @@ func NewServer(cfg *Config, cfgPath string, l *log.Logger) *Server {
 		startedAt: time.Now(),
 		upd:       newUpdater(l),
 		geo:       newGeoResolver(l),
+		tunein:    newTuneInNotifier(l),
 	}
 	for _, mc := range cfg.Mounts {
 		s.mounts[mc.Path] = newMount(mc, cfg.HLS)

@@ -485,6 +485,7 @@ func (s *Server) handleMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 
 	m.SetTitle(song)
+	s.notifyTuneIn(mountPath, song)
 	s.log.Printf("metadata updated mount=%s title=%q by %s", mountPath, song, s.clientIP(r))
 
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")

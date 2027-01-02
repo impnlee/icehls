@@ -264,6 +264,7 @@ func (s *Server) handleSource(conn net.Conn, br *bufio.Reader) {
 		return
 	}
 	defer m.StopSource()
+	s.notifyTuneIn(target, station.Title)
 
 	if strings.EqualFold(headers["expect"], "100-continue") {
 		fmt.Fprintf(conn, "HTTP/1.1 100 Continue\r\n\r\n")
