@@ -17,7 +17,8 @@ func isPageRequest(r *http.Request) bool {
 	}
 	// ?raw=1 always returns the raw stream. The player page uses it for its
 	// raw audio link, and apps can use it when they need raw audio in a WebView.
-	if r.URL.Query().Get("raw") == "1" {
+	// ?playlist=1 shows the playlist text instead of the player page.
+	if r.URL.Query().Get("raw") == "1" || r.URL.Query().Get("playlist") == "1" {
 		return false
 	}
 	// Modern browsers send Sec-Fetch-Dest. Older browsers do not, so use the
@@ -36,6 +37,7 @@ type playerPageData struct {
 	Active      bool
 	Mount       string
 	HLSURL      string
+	PlaylistURL string
 	RawURL      string
 	StatusURL   string
 	HLSJS       string
@@ -167,7 +169,7 @@ var playerPageTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
   <button id="playBtn" class="play" type="button" hidden>Play stream</button>
   <p id="status" class="status" role="status" aria-live="polite">Connecting to HLS…</p>
   <p class="links">
-    <a href="{{.HLSURL}}">HLS playlist</a> &middot;
+    <a href="{{.PlaylistURL}}">HLS playlist</a> &middot;
     <a href="{{.RawURL}}">Raw audio stream</a> &middot;
     <a href="/status.xsl">Status</a>
   </p>
@@ -461,6 +463,7 @@ func (s *Server) handlePlayerPage(w http.ResponseWriter, r *http.Request, m *Mou
 		Active:      snap.Active,
 		Mount:       snap.Path,
 		HLSURL:      rawURL + "/index.m3u8",
+		PlaylistURL: rawURL + "/index.m3u8?playlist=1",
 		RawURL:      rawURL + "?raw=1",
 		StatusURL:   "/status-json.xsl?mount=" + url.QueryEscape(snap.Path),
 		HLSJS:       "/admin/hls.min.js?v=" + appVersion,
