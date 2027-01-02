@@ -384,7 +384,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 // handleMountAlias serves the Icecast-style raw audio relay on the bare mount
 // path (/stream), and HLS on /stream/index.m3u8 and /stream/seg_N.ts in place
 // of /hls/stream/... This keeps old Icecast players and <audio> tags working,
-// and gives HLS players a direct playlist URL with no redirect.
+// and gives HLS players a direct playlist URL with no redirect. Browser page
+// loads get the small HLS-first player page instead of raw audio.
 func (s *Server) handleMountAlias(w http.ResponseWriter, r *http.Request) bool {
 	rest := strings.TrimPrefix(r.URL.Path, "/")
 	name, file, _ := strings.Cut(rest, "/")
@@ -395,6 +396,10 @@ func (s *Server) handleMountAlias(w http.ResponseWriter, r *http.Request) bool {
 		m := s.mountByPath("/" + name)
 		if m == nil {
 			return false
+		}
+		if isPageRequest(r) {
+			s.handlePlayerPage(w, r, m)
+			return true
 		}
 		s.handleRawStream(w, r, m)
 		return true
