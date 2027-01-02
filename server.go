@@ -476,7 +476,39 @@ func (s *Server) serveHLS(w http.ResponseWriter, r *http.Request, mountName, fil
 	}
 
 	switch {
+	case file == "master.m3u8":
+		if isPageRequest(r) {
+			s.handlePlayerPage(w, r, m)
+			return
+		}
+		if _, ok := m.playlist(r.Context(), 8*time.Second); !ok {
+			w.Header().Set("Retry-After", "2")
+			w.Header().Set("Cache-Control", "no-cache, no-store")
+			http.Error(w, "stream is not live", http.StatusServiceUnavailable)
+			return
+		}
+		master, ok := m.masterPlaylist()
+		if !ok {
+			w.Header().Set("Retry-After", "2")
+			w.Header().Set("Cache-Control", "no-cache, no-store")
+			http.Error(w, "stream is not live", http.StatusServiceUnavailable)
+			return
+		}
+		m.touchHLS(s.listenerIdentityFromRequest(r))
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		w.Header().Set("Cache-Control", "no-cache, no-store")
+		w.Header().Set("Content-Length", strconv.Itoa(len(master)))
+		w.WriteHeader(http.StatusOK)
+		if r.Method != http.MethodHead {
+			w.Write(master)
+			s.playlistRequests.Add(1)
+			s.bytesSent.Add(int64(len(master)))
+		}
 	case file == "index.m3u8":
+		if isPageRequest(r) {
+			s.handlePlayerPage(w, r, m)
+			return
+		}
 		pl, ok := m.playlist(r.Context(), 8*time.Second)
 		if !ok {
 			w.Header().Set("Retry-After", "2")
