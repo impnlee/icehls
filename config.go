@@ -37,6 +37,7 @@ type Config struct {
 	UpdateCheck    bool          `json:"update_check"`              // check GitHub for new versions
 	AutoUpdate     bool          `json:"auto_update"`               // install new versions and restart
 	ListenerLookup bool          `json:"listener_lookup"`           // look up listener IP location and ISP for the admin page
+	TuneIn         TuneInConfig  `json:"tunein"`                    // optional TuneIn now playing updates
 }
 
 func DefaultConfig() *Config {
@@ -71,6 +72,7 @@ func (c *Config) Normalize() {
 	if c.Mounts == nil {
 		c.Mounts = []MountConfig{}
 	}
+	c.TuneIn.Normalize()
 	if len(c.TrustedProxies) > 0 {
 		clean := make([]string, 0, len(c.TrustedProxies))
 		seen := map[string]bool{}
@@ -156,6 +158,12 @@ func (c *Config) Validate() error {
 		if len(m.Password) > 200 {
 			return fmt.Errorf("mounts[%d].password is too long", i)
 		}
+	}
+	if err := c.TuneIn.validate(); err != nil {
+		return err
+	}
+	if c.TuneIn.Mount != "" && !seen[c.TuneIn.Mount] {
+		return fmt.Errorf("tunein.mount %q is not a configured mount", c.TuneIn.Mount)
 	}
 	return nil
 }
