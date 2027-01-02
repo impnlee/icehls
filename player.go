@@ -1,14 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"html/template"
 	"net/http"
 	"net/url"
+	"strings"
+	"time"
 )
 
-// isPageRequest reports whether the request comes from a browser page load and
-// should get the player page instead of raw audio. Browsers send
-// Sec-Fetch-Dest on navigation; Accept is the fallback for older clients.
+// isPageRequest reports whether the request comes from a browser page load
+// (navigation or frame), not from an audio element or an Icecast player.
 func isPageRequest(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
@@ -21,28 +23,22 @@ func isPageRequest(r *http.Request) bool {
 	// Modern browsers send Sec-Fetch-Dest. Older browsers do not, so use the
 	// Accept header: page loads ask for text/html first, audio players do not.
 	if dest := r.Header.Get("Sec-Fetch-Dest"); dest != "" {
-		switch dest {
-		case "document", "iframe", "frame":
-			return true
-		default:
-			return false
-		}
+		return dest == "document" || dest == "iframe" || dest == "frame"
 	}
-	accept := r.Header.Get("Accept")
-	return accept == "text/html" || len(accept) > 9 && accept[:9] == "text/html"
+	accept := strings.ToLower(strings.TrimSpace(r.Header.Get("Accept")))
+	return strings.HasPrefix(accept, "text/html")
 }
 
 type playerPageData struct {
-	Mount       string
+	Name        string
+	Description string
 	Title       string
 	Active      bool
+	Mount       string
 	HLSURL      string
 	RawURL      string
 	StatusURL   string
 	HLSJS       string
-	TrackTitle  string
-	Artist      string
-	StationName string
 }
 
 var playerPageTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
@@ -50,268 +46,382 @@ var playerPageTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{if .Title}}{{.Title}}{{else}}{{.Mount}}{{end}} — IceHLS</title>
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#0a0e14">
+<title>{{.Name}}</title>
 <style>
-:root{color-scheme:dark;--bg:#0a0e14;--panel:#121821;--line:#232c3a;--text:#e6edf3;--muted:#8b98a9;--accent:#4fd1c5;--warn:#f6ad55}
-*{box-sizing:border-box}
-html,body{margin:0;min-height:100%}
-body{background:radial-gradient(900px 500px at 50% -120px,#16303a 0,var(--bg) 62%);color:var(--text);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;display:flex;align-items:center;justify-content:center;padding:24px 16px}
-main{width:100%;max-width:460px;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:28px 22px 22px;box-shadow:0 18px 50px rgba(0,0,0,.35)}
-.eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin:0 0 8px}
-h1{font-size:24px;line-height:1.2;margin:0 0 6px;word-break:break-word}
-.sub{color:var(--muted);font-size:14px;margin:0 0 20px;min-height:21px;word-break:break-word}
-.state{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);margin:0 0 18px}
-.dot{width:8px;height:8px;border-radius:50%;background:#5a6575;flex:none}
-.state.live .dot{background:var(--accent);box-shadow:0 0 0 4px rgba(79,209,197,.14)}
-.state.live{color:var(--text)}
-audio{width:100%;margin:0 0 16px;display:block;border-radius:12px;background:#0b1017}
-.msg{min-height:21px;font-size:13px;color:var(--muted);margin:0 0 16px;word-break:break-word}
-.msg.err{color:var(--warn)}
-.links{display:flex;flex-wrap:wrap;gap:8px}
-.links a{flex:1 1 auto;text-align:center;text-decoration:none;color:var(--text);background:#18212d;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;font-weight:600}
-.links a.primary{background:#143a3a;border-color:#245b5b;color:#b9f3ee}
-.links a:hover{border-color:#3a4a60}
-@media (max-width:420px){main{padding:22px 16px 18px;border-radius:14px}h1{font-size:21px}}
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: radial-gradient(circle at top, #17222f 0%, #0b0f14 62%);
+    color: #e8eef5;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .player {
+    width: 100%;
+    max-width: 520px;
+    padding: 28px;
+    border-radius: 18px;
+    background: #131a22;
+    border: 1px solid #223041;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, .45);
+  }
+  .live {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 12px;
+    font-size: .8rem;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: #9fb2c6;
+  }
+  .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #64748b;
+  }
+  .dot.on {
+    background: #22c55e;
+    box-shadow: 0 0 0 4px rgba(34, 197, 94, .18);
+  }
+  h1 {
+    margin: 0 0 8px;
+    font-size: 1.55rem;
+    line-height: 1.2;
+  }
+  .desc {
+    margin: 0 0 20px;
+    color: #9fb2c6;
+    line-height: 1.45;
+  }
+  .desc:empty { display: none; }
+  .now {
+    margin: 0 0 16px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: #0e141b;
+    border: 1px solid #1d2a38;
+    line-height: 1.4;
+  }
+  .now .label {
+    display: block;
+    margin-bottom: 2px;
+    font-size: .72rem;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: #9fb2c6;
+  }
+  #nowPlaying { color: #f1f5f9; font-weight: 600; }
+  audio {
+    width: 100%;
+    margin: 0 0 14px;
+    accent-color: #22c55e;
+  }
+  .play {
+    width: 100%;
+    margin: 0 0 14px;
+    padding: 13px 18px;
+    border: 0;
+    border-radius: 12px;
+    background: #22c55e;
+    color: #052e16;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .play:hover { background: #4ade80; }
+  .status {
+    margin: 0 0 12px;
+    min-height: 1.3em;
+    color: #cbd5e1;
+    font-size: .92rem;
+  }
+  .links {
+    margin: 0 0 12px;
+    color: #64748b;
+    font-size: .88rem;
+  }
+  .links a { color: #7dd3fc; text-decoration: none; }
+  .links a:hover { text-decoration: underline; }
+  .note {
+    margin: 0;
+    color: #7c8ea3;
+    font-size: .8rem;
+    line-height: 1.45;
+  }
 </style>
 </head>
-<body>
-<main>
-  <p class="eyebrow">IceHLS stream</p>
-  <h1 id="title">{{if .TrackTitle}}{{.TrackTitle}}{{else}}{{if .Title}}{{.Title}}{{else}}{{.Mount}}{{end}}{{end}}</h1>
-  <p class="sub" id="sub">{{if .Artist}}{{.Artist}}{{else}}{{if .StationName}}{{.StationName}}{{else}}Listening on {{.Mount}}{{end}}{{end}}</p>
-  <p class="state{{if .Active}} live{{end}}" id="state"><span class="dot"></span><span id="stateText">{{if .Active}}Live now{{else}}Stream is offline{{end}}</span></p>
-  <audio id="audio" controls preload="none" playsinline src="{{.HLSURL}}"></audio>
-  <p class="msg" id="msg">{{if .Active}}Tap play to start the stream.{{else}}The player will retry when the stream starts.{{end}}</p>
-  <div class="links">
-    <a class="primary" href="{{.RawURL}}">Raw audio stream</a>
-    {{if .HLSURL}}<a href="{{.HLSURL}}">HLS playlist</a>{{end}}
-  </div>
+<body data-mount="{{.Mount}}" data-hls="{{.HLSURL}}" data-raw="{{.RawURL}}" data-status="{{.StatusURL}}" data-hlsjs="{{.HLSJS}}">
+<main class="player">
+  <p class="live"><span class="dot{{if .Active}} on{{end}}" id="liveDot"></span><span id="liveText">{{if .Active}}Live{{else}}Off air{{end}}</span></p>
+  <h1>{{.Name}}</h1>
+  <p class="desc">{{.Description}}</p>
+  <p class="now"><span class="label">Now playing</span><span id="nowPlaying">{{if .Title}}{{.Title}}{{else}}Live stream{{end}}</span></p>
+  <audio id="audio" controls playsinline preload="none"></audio>
+  <button id="playBtn" class="play" type="button" hidden>Play stream</button>
+  <p id="status" class="status" role="status" aria-live="polite">Connecting to HLS…</p>
+  <p class="links">
+    <a href="{{.HLSURL}}">HLS playlist</a> &middot;
+    <a href="{{.RawURL}}">Raw audio stream</a> &middot;
+    <a href="/status.xsl">Status</a>
+  </p>
+  <p class="note">This page tries HLS first. If HLS fails or does not start in 8 seconds, it switches to the raw audio stream.</p>
 </main>
 <script>
 (function () {
-  var HLS_URL = {{.HLSURL}};
-  var RAW_URL = {{.RawURL}};
-  var STATUS_URL = {{.StatusURL}};
-  var stateEl = document.getElementById('state');
-  var stateText = document.getElementById('stateText');
-  var msgEl = document.getElementById('msg');
-  var titleEl = document.getElementById('title');
-  var subEl = document.getElementById('sub');
+  'use strict';
+  var body = document.body;
   var audio = document.getElementById('audio');
+  var statusEl = document.getElementById('status');
+  var playBtn = document.getElementById('playBtn');
+  var liveDot = document.getElementById('liveDot');
+  var liveText = document.getElementById('liveText');
+  var nowEl = document.getElementById('nowPlaying');
+  var MOUNT = body.dataset.mount;
+  var HLS_URL = body.dataset.hls;
+  var RAW_URL = body.dataset.raw;
+  var STATUS_URL = body.dataset.status;
+  var HLSJS_URL = body.dataset.hlsjs;
+  var STARTUP_TIMEOUT_MS = 8000;
+
+  var mode = 'hls';          // 'hls' or 'raw'
   var hls = null;
+  var startupTimer = null;
+  var attempt = 0;
   var started = false;
-  var mode = 'hls';
-  var rawTimer = null;
-  var retryTimer = null;
-  var stallTimer = null;
-  var scriptTimer = null;
+  var fallbackReason = '';
+  var hlsScriptPromise = null;
 
-  function setMsg(text, err) {
-    msgEl.textContent = text;
-    msgEl.className = err ? 'msg err' : 'msg';
+  function setStatus(text) {
+    statusEl.textContent = text;
   }
 
-  function hlsSupported() {
-    if (!window.MediaSource) return false;
-    return !!(window.MediaSource && (window.MediaSource.isTypeSupported('audio/mpegurl') || window.MediaSource.isTypeSupported('application/vnd.apple.mpegurl') || window.MediaSource.isTypeSupported('audio/aac') || window.MediaSource.isTypeSupported('audio/mp4; codecs="mp4a.40.2"') || window.MediaSource.isTypeSupported('audio/mp4; codecs="mp4a.40.5"')));
+  function clearStartupTimer() {
+    if (startupTimer !== null) {
+      clearTimeout(startupTimer);
+      startupTimer = null;
+    }
   }
 
-  function canNativeHLS() {
-    return !!(audio.canPlayType && (audio.canPlayType('application/vnd.apple.mpegurl') || audio.canPlayType('audio/mpegurl')));
+  function armStartupTimer(myAttempt) {
+    clearStartupTimer();
+    startupTimer = setTimeout(function () {
+      startupTimer = null;
+      if (myAttempt !== attempt || started || mode !== 'hls') return;
+      fallbackToRaw('HLS did not start in 8 seconds');
+    }, STARTUP_TIMEOUT_MS);
   }
 
-  function useRaw(reason) {
+  function destroyHls() {
+    if (hls) {
+      try { hls.destroy(); } catch (e) {}
+      hls = null;
+    }
+  }
+
+  function showPlayButton(message) {
+    clearStartupTimer();
+    setStatus(message);
+    playBtn.hidden = false;
+  }
+
+  function onStarted() {
+    started = true;
+    clearStartupTimer();
+    playBtn.hidden = true;
+    if (mode === 'hls') {
+      setStatus('Playing HLS.');
+    } else if (fallbackReason) {
+      setStatus('Playing raw audio. ' + fallbackReason + '.');
+    } else {
+      setStatus('Playing raw audio.');
+    }
+  }
+
+  function playHLS() {
+    started = false;
+    var myAttempt = attempt;
+    var p;
+    try {
+      p = audio.play();
+    } catch (err) {
+      onHLSPlayError(err);
+      return;
+    }
+    if (p && typeof p.then === 'function') {
+      p.catch(function (err) {
+        if (myAttempt !== attempt) return;
+        onHLSPlayError(err);
+      });
+    }
+    armStartupTimer(myAttempt);
+  }
+
+  function onHLSPlayError(err) {
+    if (err && err.name === 'NotAllowedError') {
+      showPlayButton('Press play to listen.');
+      return;
+    }
+    if (mode === 'hls') {
+      fallbackToRaw('HLS playback failed');
+    }
+  }
+
+  function startRawPlayback() {
+    var p;
+    try {
+      p = audio.play();
+    } catch (err) {
+      onRawPlayError(err);
+      return;
+    }
+    if (p && typeof p.then === 'function') {
+      p.catch(onRawPlayError);
+    }
+  }
+
+  function onRawPlayError(err) {
+    if (err && err.name === 'NotAllowedError') {
+      showPlayButton('Press play to listen.');
+      return;
+    }
+    if (mode === 'raw') {
+      showPlayButton('Could not play the raw stream. Press play to try again.');
+    }
+  }
+
+  function fallbackToRaw(reason) {
     if (mode === 'raw') return;
     mode = 'raw';
-    stopStall();
-    if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
-    stage('loading');
-    setMsg(reason || 'Switching to the raw audio stream...', false);
-    var t = Date.now();
+    attempt++;
+    clearStartupTimer();
+    destroyHls();
+    started = false;
+    fallbackReason = reason;
+    setStatus('HLS unavailable. Switching to raw audio…');
+    playBtn.hidden = true;
     audio.src = RAW_URL;
     audio.load();
-    var p = audio.play();
-    if (p && p.catch) {
-      p.then(function () {
-        if (Date.now() - t < 1200) return;
-        if (mode === 'raw' && audio.paused) setMsg('Tap play to start the raw stream.', false);
-      }).catch(function () {
-        if (Date.now() - t < 1500) return;
-        if (mode === 'raw' && !started) setMsg('Tap play to start the stream.', false);
-      });
-    }
+    startRawPlayback();
   }
 
-  function stage(s) {
-    if (s === 'playing') {
-      setMsg('Playing.', false);
+  function loadHlsJs(done) {
+    if (window.Hls) {
+      done(null);
       return;
     }
-    if (s === 'loading') {
-      setMsg('Loading stream...', false);
-      return;
-    }
-    if (s === 'error') {
-      setMsg(mode === 'hls' ? 'Trying the raw audio stream...' : 'The stream is not available right now.', true);
-    }
-  }
-
-  function stopStall() {
-    if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; }
-  }
-
-  function armStall() {
-    stopStall();
-    stallTimer = setTimeout(function () {
-      if (mode !== 'hls' || started) return;
-      if (hls && hls.bufferedAmount > 0) return;
-      hlsFail('HLS took too long to start.');
-    }, 8000);
-  }
-
-  function hlsFail(reason) {
-    if (mode !== 'hls') return;
-    useRaw(reason || 'HLS playback failed.');
-  }
-
-  function loadHlsScript(cb) {
-    if (window.Hls) { cb(true); return; }
-    var s = document.createElement('script');
-    var done = false;
-    function finish(ok) {
-      if (done) return;
-      done = true;
-      if (scriptTimer) { clearTimeout(scriptTimer); scriptTimer = null; }
-      cb(ok && window.Hls);
-    }
-    s.src = {{.HLSJS}};
-    s.async = true;
-    s.onload = function () { finish(true); };
-    s.onerror = function () { finish(false); };
-    scriptTimer = setTimeout(function () { finish(false); }, 8000);
-    document.head.appendChild(s);
-  }
-
-  function loadNative(done) {
-    var finished = false;
-    function finish(ok) { if (finished) return; finished = true; done(ok); }
-    audio.addEventListener('loadedmetadata', function () { finish(true); }, { once: true });
-    audio.addEventListener('error', function () { finish(false); }, { once: true });
-    audio.src = HLS_URL;
-    audio.load();
-    var p = audio.play();
-    if (p && p.catch) {
-      p.catch(function (err) {
-        if (err && err.name === 'AbortError') return;
-        if (err && err.name === 'NotAllowedError') { finish(true); return; }
-        finish(false);
+    if (!hlsScriptPromise) {
+      hlsScriptPromise = new Promise(function (resolve, reject) {
+        var timer = setTimeout(function () {
+          reject(new Error('hls.js load timed out'));
+        }, STARTUP_TIMEOUT_MS);
+        var s = document.createElement('script');
+        s.src = HLSJS_URL;
+        s.async = true;
+        s.onload = function () { clearTimeout(timer); resolve(); };
+        s.onerror = function () { clearTimeout(timer); reject(new Error('could not load hls.js')); };
+        document.head.appendChild(s);
       });
     }
+    hlsScriptPromise.then(
+      function () { done(null); },
+      function () { done(new Error('could not load hls.js')); }
+    );
   }
 
   function startHLS() {
-    started = false;
     mode = 'hls';
-    setMsg('Loading stream...', false);
-    if (canNativeHLS() && !window.MediaSource) {
-      loadNative(function (ok) {
-        if (ok) { armStall(); return; }
-        hlsFail('Native HLS failed.');
-      });
+    started = false;
+    attempt++;
+    var myAttempt = attempt;
+    clearStartupTimer();
+    destroyHls();
+    setStatus('Connecting to HLS…');
+
+    var nativeHLS = !!(audio.canPlayType('application/vnd.apple.mpegurl') || audio.canPlayType('application/x-mpegURL'));
+    // iPhone and iPad Safari play HLS natively but have no Media Source
+    // Extensions. Use the browser player there without loading hls.js.
+    if (nativeHLS && !window.MediaSource) {
+      audio.src = HLS_URL;
+      audio.load();
+      playHLS();
       return;
     }
-    if (!hlsSupported() || !window.Hls) {
-      useRaw(RAW_URL ? null : 'HLS is not available in this browser.');
+    if (!nativeHLS && !window.MediaSource) {
+      fallbackToRaw('HLS is not supported in this browser');
       return;
     }
-    if (window.Hls.isSupported && !window.Hls.isSupported()) {
-      useRaw('HLS is not supported in this browser.');
-      return;
-    }
-    if (hls) { try { hls.destroy(); } catch (e) {} }
-    hls = new window.Hls({ lowLatencyMode: false, backBufferLength: 12, maxBufferLength: 8, maxMaxBufferLength: 16, manifestLoadingTimeOut: 6000, manifestLoadingMaxRetry: 1, levelLoadingTimeOut: 6000, fragLoadingTimeOut: 8000, fragLoadingMaxRetry: 2 });
-    hls.on(window.Hls.Events.MANIFEST_PARSED, function () {
-      if (mode !== 'hls') return;
-      armStall();
-      var p = audio.play();
-      if (p && p.catch) {
-        p.catch(function (err) {
-          if (err && err.name === 'NotAllowedError') { stopStall(); setMsg('Tap play to start the stream.', false); return; }
-          if (err && err.name === 'AbortError') return;
-          hlsFail('Playback could not start.');
+
+    loadHlsJs(function (err) {
+      if (myAttempt !== attempt || mode !== 'hls') return;
+      if (!err && window.Hls && Hls.isSupported()) {
+        hls = new Hls();
+        hls.on(Hls.Events.ERROR, function (_, data) {
+          if (myAttempt !== attempt || mode !== 'hls') return;
+          if (!data || !data.fatal) return;
+          fallbackToRaw('HLS playback error');
         });
+        hls.attachMedia(audio);
+        hls.loadSource(HLS_URL);
+        playHLS();
+        return;
       }
+      if (nativeHLS) {
+        audio.src = HLS_URL;
+        audio.load();
+        playHLS();
+        return;
+      }
+      fallbackToRaw(err ? 'Could not load the HLS player' : 'HLS is not supported in this browser');
     });
-    hls.on(window.Hls.Events.ERROR, function (_, data) {
-      if (!data || !data.fatal) return;
-      hlsFail('HLS playback failed.');
-    });
-    hls.loadSource(HLS_URL);
-    hls.attachMedia(audio);
   }
 
-  audio.addEventListener('playing', function () {
-    started = true;
-    stopStall();
-    setMsg('Playing.', false);
-  });
-  audio.addEventListener('waiting', function () {
-    if (started) setMsg('Buffering...', false);
-  });
+  audio.addEventListener('playing', onStarted);
+
   audio.addEventListener('error', function () {
-    if (audio.getAttribute('src') === RAW_URL) {
-      setMsg('The raw stream is not available right now.', true);
+    var src = audio.getAttribute('src') || '';
+    if (mode === 'hls' && src === HLS_URL) {
+      fallbackToRaw('HLS playback failed');
+    } else if (mode === 'raw' && src === RAW_URL) {
+      showPlayButton('The raw stream stopped. Press play to try again.');
+    }
+  });
+
+  playBtn.addEventListener('click', function () {
+    playBtn.hidden = true;
+    if (mode === 'raw') {
+      startRawPlayback();
       return;
     }
-    hlsFail('Audio playback failed.');
+    // Autoplay was blocked. The HLS source is ready, so try again now and
+    // start the 8 second startup timer from this click.
+    playHLS();
   });
-  audio.addEventListener('ended', function () {
-    if (mode !== 'hls') return;
-    hlsFail('HLS playback ended.');
-  });
-
-  if (!window.fetch) return;
-  finishPoll();
-
-  function finishPoll() {
-    fetch(STATUS_URL, { cache: 'no-store' })
-      .then(function (res) { return res.ok ? res.json() : null; })
-      .then(function (data) {
-        if (!data) return;
-        var src = data.icestats && data.icestats.source;
-        if (Array.isArray(src)) src = src[0];
-        if (!src) {
-          stateEl.className = 'state';
-          stateText.textContent = 'Stream is offline';
-          return;
-        }
-        var live = src.listeners !== undefined ? Number(src.listeners) >= 0 && src.stream_url !== undefined : false;
-        stateEl.className = live ? 'state live' : 'state';
-        stateText.textContent = live ? 'Live now' : 'Stream is offline';
-        if (src.title) {
-          titleEl.textContent = src.title;
-          subEl.textContent = src.artist || '';
-        } else if (src.server_name) {
-          subEl.textContent = src.server_name;
-        }
-      })
-      .catch(function () {});
-  }
 
   function updateNowPlaying() {
     if (!window.fetch || document.hidden) return;
     fetch(STATUS_URL, { cache: 'no-store' })
       .then(function (res) { return res.ok ? res.json() : null; })
       .then(function (data) {
-        if (!data) return;
-        var src = data.icestats && data.icestats.source;
-        if (Array.isArray(src)) src = src[0];
-        if (!src) return;
-        if (src.title) {
-          titleEl.textContent = src.title;
-          subEl.textContent = src.artist || '';
+        var stats = data && data.icestats;
+        var source = stats && stats.source;
+        if (Array.isArray(source)) {
+          source = source.filter(function (s) { return s.mount === MOUNT; })[0] || null;
+        }
+        if (source) {
+          liveDot.classList.add('on');
+          liveText.textContent = 'Live';
+          if (source.title) nowEl.textContent = source.title;
+          else if (source.server_name) nowEl.textContent = source.server_name;
+        } else {
+          liveDot.classList.remove('on');
+          liveText.textContent = 'Off air';
         }
       })
       .catch(function () {});
@@ -330,15 +440,23 @@ audio{width:100%;margin:0 0 16px;display:block;border-radius:12px;background:#0b
 </html>
 `))
 
-// handlePlayerPage serves a small audio player for browser page loads. It uses
-// the same HLS playlist as other HLS players.
+// handlePlayerPage serves a small browser player for the mount. It tries HLS
+// first and falls back to the raw audio stream on a fatal error or after 8
+// seconds without playback. Non-browser requests keep the raw stream.
 func (s *Server) handlePlayerPage(w http.ResponseWriter, r *http.Request, m *Mount) {
-	snap := m.snapshot(timeNow())
-	base := "/" + snap.Path
-	rawURL := strings.TrimSuffix(r.URL.Path, "/")
-	rawURL = "/" + strings.TrimPrefix(rawURL, "/")
+	snap := m.snapshot(time.Now())
+	name := snap.StationName
+	if name == "" {
+		name = snap.Name
+	}
+	desc := snap.StationDesc
+	if desc == "" {
+		desc = snap.Description
+	}
+	rawURL := snap.Path
 	data := playerPageData{
-		Mount:       base,
+		Name:        name,
+		Description: desc,
 		Title:       snap.Title,
 		Active:      snap.Active,
 		Mount:       snap.Path,
@@ -346,18 +464,18 @@ func (s *Server) handlePlayerPage(w http.ResponseWriter, r *http.Request, m *Mou
 		RawURL:      rawURL + "?raw=1",
 		StatusURL:   "/status-json.xsl?mount=" + url.QueryEscape(snap.Path),
 		HLSJS:       "/admin/hls.min.js?v=" + appVersion,
-		TrackTitle:  snap.Title,
-		Artist:      snap.Artist,
-		StationName: snap.StationName,
 	}
 	var buf bytes.Buffer
 	if err := playerPageTmpl.Execute(&buf, data); err != nil {
-		s.log.Printf("player page: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		http.Error(w, "template error", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	w.Write(buf.Bytes())
 }
