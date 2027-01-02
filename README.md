@@ -13,7 +13,8 @@ It does not transcode, so the CPU load stays low even with many listeners.
   in memory, so each listener costs almost no CPU.
 - Browser player page on mount URLs (`/stream`): tries HLS first and falls
   back to raw audio on a fatal HLS error or after 8 seconds without playback.
-  Non-browser requests still get the raw audio stream.
+  Non-browser requests still get the raw audio stream. Add `?raw=1` to force
+  the raw stream, even in a browser.
 - Icecast-style raw audio relay at `/stream`: the original MP3 or ADTS AAC
   frames, for old players and `<audio>` tags. ICY metadata (`Icy-MetaData: 1`)
   carries the song title. Each new listener gets a start burst of up to 4 s
@@ -24,7 +25,7 @@ It does not transcode, so the CPU load stays low even with many listeners.
 - AAC profile detection: Main, LC, SSR and LTP from the ADTS header, and
   HE-AAC (SBR) from the audio frames.
 - Icecast-compatible metadata: `icy-name` and other station headers from the
-  source, song titles via `/admin/metadata` or `/admin.cgi`, on the web port or
+  source, song titles via `/admin/metadata` or `/admin/cgi`, on the web port or
   the source port.
 - Icecast-compatible status endpoints: `/status-json.xsl`, `/status.xsl` and
   `/status`, with CORS headers for cross-domain pages.
@@ -157,7 +158,8 @@ not the source port. See **Local reverse proxy** below.
   instead of raw audio. `/stream/` works the same way. The page tries HLS
   first and switches to the raw audio stream on a fatal HLS error or after
   8 seconds without playback. `<audio>` elements, Icecast players and scripts
-  do not ask for `text/html`, so they still get the raw stream.
+  do not ask for `text/html`, so they still get the raw stream. Add `?raw=1`
+  to force the raw stream, even in a browser.
 - HLS playlist: `http://SERVER:8080/stream/index.m3u8` and
   `http://SERVER:8080/hls/stream/index.m3u8`. Use the web port (`listen`)
   for listeners; the source port serves the same paths too.
@@ -400,8 +402,8 @@ The GitHub Actions workflow in `.github/workflows/release.yml` runs when you
 push a version tag:
 
 ```sh
-git tag v1.11.0
-git push origin v1.11.0
+git tag v1.11.1
+git push origin v1.11.1
 ```
 
 It builds and attaches one zip per target plus `checksums.txt`:
