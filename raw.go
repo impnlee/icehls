@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -13,16 +14,17 @@ import (
 const icyMetaInt = 16000
 
 const (
-	// rawSubBuffer holds queued audio frames for one raw listener. A listener
-	// that falls this far behind is dropped, so a slow client never blocks the
-	// source or the other listeners. 192 frames is about 4 to 9 seconds.
-	rawSubBuffer = 192
+	// rawSubBuffer holds queued audio frames for one raw listener. When the
+	// queue is full, the oldest frames are dropped. A slow mobile listener
+	// stays connected and catches up with live audio instead of being cut off.
+	// 384 frames is about 9 to 12 seconds for common AAC and MP3 rates.
+	rawSubBuffer = 384
 
 	// A new raw listener first gets up to this much recent audio at once,
 	// like Icecast burst-on-connect. This gives mobile players a start buffer
 	// to absorb network jitter and encoder bitrate changes.
 	rawBurstMaxBytes = 64 * 1024
-	rawBurstMaxDur   = 4 * time.Second
+	rawBurstMaxDur   = 6 * time.Second
 	rawRingCap       = 512
 )
 
@@ -83,9 +85,77 @@ func (r *rawRing) reset() {
 	r.bytes, r.dur = 0, 0
 }
 
-// rawSub is one listener on the raw Icecast-style relay of a mount.
+// rawSub is one listener on the raw Icecast-style relay of a mount. The
+// fixed ring and notify channel let the source add frames without blocking,
+// while a slow listener skips old audio instead of disconnecting.
 type rawSub struct {
-	ch chan rawFrame
+	mu     sync.Mutex
+	frames []rawFrame
+	head   int
+	count  int
+	closed bool
+	notify chan struct{}
+}
+
+func newRawSub() *rawSub {
+	return &rawSub{
+		frames: make([]rawFrame, rawSubBuffer),
+		notify: make(chan struct{}, 1),
+	}
+}
+
+// push appends one frame. If the queue is full, it drops the oldest frame.
+func (s *rawSub) push(f rawFrame) {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	if s.count == len(s.frames) {
+		s.frames[s.head] = rawFrame{}
+		s.head = (s.head + 1) % len(s.frames)
+		s.count--
+	}
+	s.frames[(s.head+s.count)%len(s.frames)] = f
+	s.count++
+	s.mu.Unlock()
+	select {
+	case s.notify <- struct{}{}:
+	default:
+	}
+}
+
+func (s *rawSub) pop() (rawFrame, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.count == 0 {
+		return rawFrame{}, false
+	}
+	f := s.frames[s.head]
+	s.frames[s.head] = rawFrame{}
+	s.head = (s.head + 1) % len(s.frames)
+	s.count--
+	return f, true
+}
+
+func (s *rawSub) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
+func (s *rawSub) close() {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	s.mu.Unlock()
+	select {
+	case s.notify <- struct{}{}:
+	default:
+	}
 }
 
 // rawInfo is the state needed to start a raw listener.
@@ -111,7 +181,7 @@ func rawContentType(codec string) string {
 func (m *Mount) closeRawSubsLocked() {
 	for sub := range m.rawSubs {
 		delete(m.rawSubs, sub)
-		close(sub.ch)
+		sub.close()
 	}
 }
 
@@ -119,7 +189,7 @@ func (m *Mount) unsubscribeRaw(sub *rawSub) {
 	m.mu.Lock()
 	if _, ok := m.rawSubs[sub]; ok {
 		delete(m.rawSubs, sub)
-		close(sub.ch)
+		sub.close()
 	}
 	m.mu.Unlock()
 }
@@ -169,7 +239,7 @@ func (m *Mount) subscribeRaw(ctx context.Context, wait time.Duration) (rawInfo, 
 			if m.rawSubs == nil {
 				m.rawSubs = map[*rawSub]struct{}{}
 			}
-			sub := &rawSub{ch: make(chan rawFrame, rawSubBuffer)}
+			sub := newRawSub()
 			m.rawSubs[sub] = struct{}{}
 			info := m.rawInfoLocked()
 			burst := m.rawRing.snapshot()
@@ -307,10 +377,11 @@ func (s *Server) handleRawStream(w http.ResponseWriter, r *http.Request, m *Moun
 	needFlush := false
 	var writeDeadline time.Time
 	ensureDeadline := func(now time.Time) {
-		// Refresh the 15 s write deadline only when it is near, not on every
-		// frame. A blocked slow listener still fails within about 15 s.
-		if now.Add(10 * time.Second).After(writeDeadline) {
-			writeDeadline = now.Add(15 * time.Second)
+		// Refresh the 30 s write deadline only when it is near, not on every
+		// frame. This gives slow mobile links time to recover from a stall,
+		// while a dead listener still fails within about 30 s.
+		if now.Add(20 * time.Second).After(writeDeadline) {
+			writeDeadline = now.Add(30 * time.Second)
 			_ = rc.SetWriteDeadline(writeDeadline)
 		}
 	}
@@ -380,14 +451,7 @@ func (s *Server) handleRawStream(w http.ResponseWriter, r *http.Request, m *Moun
 	}
 
 	for {
-		select {
-		case <-r.Context().Done():
-			return
-		case frame, ok := <-sub.ch:
-			if !ok {
-				_ = flush()
-				return
-			}
+		if frame, ok := sub.pop(); ok {
 			if err := writeFrameData(frame.data); err != nil {
 				return
 			}
@@ -403,6 +467,16 @@ func (s *Server) handleRawStream(w http.ResponseWriter, r *http.Request, m *Moun
 				m.touchRaw(ident.key)
 				lastTouch = now
 			}
+			continue
+		}
+		if sub.isClosed() {
+			_ = flush()
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-sub.notify:
 		}
 	}
 }
